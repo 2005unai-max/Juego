@@ -1,0 +1,15 @@
+#Crypt Climber Save Data
+#Fri Dec 18 13:50:30 CET 2026
+bankGold=175
+bestCombo=3
+lvlCrit=0
+lvlDmg=0
+lvlGold=0
+lvlHp=0
+lvlRange=0
+lvlRegen=0
+lvlSpeed=0
+maxFloor=2
+muted=true
+totalKills=13
+weapon=SWORD
