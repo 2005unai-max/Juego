@@ -36,7 +36,8 @@ public class GameRenderer {
             return;
         }
 
-        boolean uiOverlayOpen = gp.settingsOverlay.isOpen() || gp.buildViewer.isOpen() || gp.runHistory.isOpen();
+        boolean uiOverlayOpen = gp.settingsOverlay.isOpen() || gp.buildViewer.isOpen()
+            || gp.runHistory.isOpen() || gp.appearanceEditor.isOpen();
         int biome = getBiomeIndex(gp.gameModes.getEffectiveFloorNumber(gp.floor));
         int sx = 0, sy = 0;
         if (gp.shakeTimer > 0 && gp.state == State.PLAYING && !uiOverlayOpen) {
@@ -59,7 +60,9 @@ public class GameRenderer {
     }
 
     private void drawGlobalOverlays(Graphics2D g, GamePanel gp) {
-        if (gp.settingsOverlay.isOpen()) {
+        if (gp.appearanceEditor.isOpen()) {
+            gp.appearanceEditor.render(g, gp.animTime);
+        } else if (gp.settingsOverlay.isOpen()) {
             gp.settingsOverlay.render(g, gp.animTime);
         } else if (gp.buildViewer.isOpen()) {
             gp.buildViewer.render(
@@ -174,7 +177,8 @@ public class GameRenderer {
             }
         }
 
-        // Pendiente: llamada de render de gp.extraEnemies (falta confirmar la firma en ExtraEnemySystem.java)
+        // Enemigos extra (Caballero Escudo, Volátil Ígneo y Torreta Rúnica)
+        gp.extraEnemies.render(g, gp.animTime);
 
         // Aura, escudo, anillos y proyectiles temáticos del jefe de bioma
         gp.biomeBoss.renderWorldEffects(g, gp.animTime);
@@ -538,6 +542,13 @@ public class GameRenderer {
 
         Color gold = gp.settings.applyColorblindFilter(new Color(255, 214, 64));
         Color cyan = gp.settings.applyColorblindFilter(new Color(70, 240, 255));
+        int f = (int) (gp.animTime * 4) % 2;
+
+        // Botón del editor de aspecto alineado con gp.menuAppearanceBtn (16, 22, 180, 44)
+        drawButton(g, gp.mousePos, gp.menuAppearanceBtn, "   [V] ASPECTO",
+            new Color(56, 38, 88), gp.settings.applyColorblindFilter(new Color(210, 145, 255)), 12);
+        g.drawImage(f == 0 ? gp.assets.heroR1 : gp.assets.heroR2,
+            gp.menuAppearanceBtn.x + 12, gp.menuAppearanceBtn.y + 9, 26, 26, null);
 
         Rectangle topBadge = new Rectangle(WIDTH / 2 - 280, 22, 560, 44);
         g.setColor(new Color(26, 22, 42));
@@ -561,7 +572,6 @@ public class GameRenderer {
             gp.save.muted ? new Color(75, 36, 44) : new Color(36, 52, 74),
             gp.settings.applyColorblindFilter(gp.save.muted ? new Color(255, 110, 120) : new Color(90, 240, 215)), 12);
 
-        int f = (int) (gp.animTime * 4) % 2;
         g.drawImage(f == 0 ? gp.assets.heroR1 : gp.assets.heroR2, WIDTH / 2 - 205, 80, 62, 62, null);
         g.drawImage(f == 0 ? gp.assets.slime1 : gp.assets.slime2, WIDTH / 2 - 102, 90, 52, 52, null);
         g.drawImage(f == 0 ? gp.assets.skelL1 : gp.assets.skelL2, WIDTH / 2 - 24, 82, 60, 60, null);
@@ -583,7 +593,7 @@ public class GameRenderer {
         } else {
             g.setColor(new Color(115, 235, 255));
             g.setFont(new Font("Monospaced", Font.BOLD, 13));
-            drawCentered(g, "ARMAS [1-4 / " + swordKey + "-" + rangedKey + "]   •   CLASES [5-8 / Z-X]   •   ULTIMATE [E]", 252);
+            drawCentered(g, "ARMAS [1-4 / " + swordKey + "-" + rangedKey + "]   •   CLASES [5-8 / Z-X]   •   ULTIMATE [E]   •   ASPECTO [V]", 252);
         }
 
         // Fila de 4 tarjetas de arma alineadas con gp.menuWeaponRects
@@ -606,9 +616,10 @@ public class GameRenderer {
         g.setColor(new Color(180, 188, 210));
         g.setFont(new Font("Monospaced", Font.PLAIN, 12));
         drawCentered(g, leftKey + "/" + rightKey + ": Mover  •  " + jumpKey + ": Saltar (x2)  •  "
-            + dropKey + ": Bajar  •  " + dashKey + "/Clic Der: Dash  •  E: Ult", 502);
+            + dropKey + ": Bajar  •  " + dashKey + "/Clic Der: Dash  •  E: Ult", 526);
         drawCentered(g, forgeKey + ": Forjar  •  " + pauseKey + ": Pausa  •  " + muteKey + ": Sonido  •  "
-            + modesKey + ": Modos  •  " + histKey + ": Historial  •  " + settKey + ": Ajustes  •  " + buildKey + ": Build", 526);
+            + modesKey + ": Modos  •  " + histKey + ": Historial  •  " + settKey + ": Ajustes  •  "
+            + buildKey + ": Build  •  V: Aspecto", 548);
 
         g.setColor(new Color(145, 220, 255));
         g.setFont(new Font("Monospaced", Font.BOLD, 12));
@@ -616,11 +627,11 @@ public class GameRenderer {
             + " (" + gp.heroClass.getSelected().displayName + ")"
             + "   •   Modo: " + gp.gameModes.getShortModeLabel()
             + "   •   Bajas: " + gp.save.totalKills
-            + "   •   Combo: x" + gp.save.bestCombo, 566);
+            + "   •   Combo: x" + gp.save.bestCombo, 580);
 
         g.setColor(gold);
         g.setFont(new Font("Monospaced", Font.BOLD, 12));
-        drawCentered(g, "Al morir (o salir en pausa), tus monedas se guardan en el banco", 596);
+        drawCentered(g, "Al morir (o salir en pausa), tus monedas se guardan en el banco", 608);
     }
 
     private void drawMenuWeaponCard(Graphics2D g, GamePanel gp, Rectangle r, WeaponKind wk, int keyNum) {
@@ -736,6 +747,13 @@ public class GameRenderer {
         Color gold = gp.settings.applyColorblindFilter(new Color(255, 214, 64));
         Color cyan = gp.settings.applyColorblindFilter(new Color(70, 240, 255));
         String forgeKey = KeybindManager.getKeyLabel(gp.keybinds.getPrimary(Action.FORGE_WEAPON));
+        int f = (int) (gp.animTime * 4) % 2;
+
+        // Botón del editor de aspecto alineado con gp.charAppearanceBtn (40, 14, 160, 36)
+        drawButton(g, gp.mousePos, gp.charAppearanceBtn, "   [V] ASPECTO",
+            new Color(56, 38, 88), gp.settings.applyColorblindFilter(new Color(210, 145, 255)), 12);
+        g.drawImage(f == 0 ? gp.assets.heroR1 : gp.assets.heroR2,
+            gp.charAppearanceBtn.x + 10, gp.charAppearanceBtn.y + 6, 24, 24, null);
 
         g.setColor(gold);
         g.setFont(new Font("Monospaced", Font.BOLD, 28));
@@ -754,7 +772,6 @@ public class GameRenderer {
 
         g.setColor(new Color(16, 14, 26));
         g.fillRoundRect(105, 92, 160, 86, 14, 14);
-        int f = (int) (gp.animTime * 4) % 2;
         g.drawImage(f == 0 ? gp.assets.heroR1 : gp.assets.heroR2, 126, 98, 74, 74, null);
         drawWeaponIconAny(g, gp, wk, 210, 118, 36, true);
 

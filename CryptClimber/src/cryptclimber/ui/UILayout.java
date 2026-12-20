@@ -10,8 +10,8 @@ public class UILayout {
     public final Rectangle menuMuteBtn   = new Rectangle(WIDTH - 148, 22, 128, 38);
     public final Rectangle menuSwordBtn  = new Rectangle(190, 294, 300, 88);
     public final Rectangle menuRangedBtn = new Rectangle(510, 294, 300, 88);
-    public final Rectangle menuPlayBtn   = new Rectangle(230, 406, 250, 58);
-    public final Rectangle menuCharBtn   = new Rectangle(520, 406, 250, 58);
+    public final Rectangle menuPlayBtn   = new Rectangle(230, 436, 250, 54);
+    public final Rectangle menuCharBtn   = new Rectangle(520, 436, 250, 54);
 
     // Personaje y mejoras permanentes (7 filas)
     public final Rectangle charWeaponToggleBtn = new Rectangle(58, 198, 254, 30);

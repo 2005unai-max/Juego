@@ -14,6 +14,7 @@ public class SaveData {
 
     public int bankGold = 0;
     public int maxFloor = 0;
+    public int maxBossFloorKilled = 0;
     public int totalKills = 0;
     public int bestCombo = 0;
     public boolean muted = false;
@@ -27,6 +28,15 @@ public class SaveData {
     public int lvlGold = 0;
 
     public WeaponType selectedWeapon = WeaponType.SWORD;
+
+    // Personalización del héroe y armaduras compradas
+    public boolean heroFemale = false;
+    public int heroArmorId = 0;
+    public int heroSkinIdx = 0;
+    public int heroHairIdx = 0;
+    public int heroPrimaryIdx = 0;
+    public int heroAccentIdx = 0;
+    public int purchasedArmorsMask = 0;
 
     public static class UpgradeResult {
         public final boolean success;
@@ -46,43 +56,82 @@ public class SaveData {
         Properties p = new Properties();
         try (FileInputStream in = new FileInputStream(f)) {
             p.load(in);
-            bankGold   = Math.max(0, parseIntSafe(p.getProperty("bankGold"), 0));
-            maxFloor   = Math.max(0, parseIntSafe(p.getProperty("maxFloor"), 0));
-            totalKills = Math.max(0, parseIntSafe(p.getProperty("totalKills"), 0));
-            bestCombo  = Math.max(0, parseIntSafe(p.getProperty("bestCombo"), 0));
-            muted      = Boolean.parseBoolean(p.getProperty("muted", "false"));
-            lvlHp      = clampLvl(parseIntSafe(p.getProperty("lvlHp"), 0));
-            lvlRegen   = clampLvl(parseIntSafe(p.getProperty("lvlRegen"), 0));
-            lvlDmg     = clampLvl(parseIntSafe(p.getProperty("lvlDmg"), 0));
-            lvlRange   = clampLvl(parseIntSafe(p.getProperty("lvlRange"), 0));
-            lvlCrit    = clampLvl(parseIntSafe(p.getProperty("lvlCrit"), 0));
-            lvlSpeed   = clampLvl(parseIntSafe(p.getProperty("lvlSpeed"), 0));
-            lvlGold    = clampLvl(parseIntSafe(p.getProperty("lvlGold"), 0));
-            String wStr = p.getProperty("weapon", "SWORD");
-            selectedWeapon = "RANGED".equalsIgnoreCase(wStr) ? WeaponType.RANGED : WeaponType.SWORD;
+            bankGold           = Math.max(0, parseIntSafe(p.getProperty("bankGold"), 0));
+            maxFloor           = Math.max(0, parseIntSafe(p.getProperty("maxFloor"), 0));
+            maxBossFloorKilled = Math.max(0, parseIntSafe(p.getProperty("maxBossFloorKilled"), 0));
+            totalKills         = Math.max(0, parseIntSafe(p.getProperty("totalKills"), 0));
+            bestCombo          = Math.max(0, parseIntSafe(p.getProperty("bestCombo"), 0));
+            muted              = Boolean.parseBoolean(p.getProperty("muted", "false"));
+            lvlHp              = clampLvl(parseIntSafe(p.getProperty("lvlHp"), 0));
+            lvlRegen           = clampLvl(parseIntSafe(p.getProperty("lvlRegen"), 0));
+            lvlDmg             = clampLvl(parseIntSafe(p.getProperty("lvlDmg"), 0));
+            lvlRange           = clampLvl(parseIntSafe(p.getProperty("lvlRange"), 0));
+            lvlCrit            = clampLvl(parseIntSafe(p.getProperty("lvlCrit"), 0));
+            lvlSpeed           = clampLvl(parseIntSafe(p.getProperty("lvlSpeed"), 0));
+            lvlGold            = clampLvl(parseIntSafe(p.getProperty("lvlGold"), 0));
+            String wStr        = p.getProperty("weapon", "SWORD");
+            selectedWeapon     = "RANGED".equalsIgnoreCase(wStr) ? WeaponType.RANGED : WeaponType.SWORD;
+
+            heroFemale          = Boolean.parseBoolean(p.getProperty("heroFemale", "false"));
+            heroArmorId         = Math.max(0, Math.min(12, parseIntSafe(p.getProperty("heroArmorId"), 0)));
+            heroSkinIdx         = Math.max(0, parseIntSafe(p.getProperty("heroSkinIdx"), 0));
+            heroHairIdx         = Math.max(0, parseIntSafe(p.getProperty("heroHairIdx"), 0));
+            heroPrimaryIdx      = Math.max(0, parseIntSafe(p.getProperty("heroPrimaryIdx"), 0));
+            heroAccentIdx       = Math.max(0, parseIntSafe(p.getProperty("heroAccentIdx"), 0));
+            purchasedArmorsMask = Math.max(0, parseIntSafe(p.getProperty("purchasedArmorsMask"), 0));
         } catch (IOException ignored) {
         }
     }
 
     public void save() {
         Properties p = new Properties();
-        p.setProperty("bankGold",   String.valueOf(bankGold));
-        p.setProperty("maxFloor",   String.valueOf(maxFloor));
-        p.setProperty("totalKills", String.valueOf(totalKills));
-        p.setProperty("bestCombo",  String.valueOf(bestCombo));
-        p.setProperty("muted",      String.valueOf(muted));
-        p.setProperty("lvlHp",      String.valueOf(lvlHp));
-        p.setProperty("lvlRegen",   String.valueOf(lvlRegen));
-        p.setProperty("lvlDmg",     String.valueOf(lvlDmg));
-        p.setProperty("lvlRange",   String.valueOf(lvlRange));
-        p.setProperty("lvlCrit",    String.valueOf(lvlCrit));
-        p.setProperty("lvlSpeed",   String.valueOf(lvlSpeed));
-        p.setProperty("lvlGold",    String.valueOf(lvlGold));
-        p.setProperty("weapon",     selectedWeapon.name());
+        p.setProperty("bankGold",           String.valueOf(bankGold));
+        p.setProperty("maxFloor",           String.valueOf(maxFloor));
+        p.setProperty("maxBossFloorKilled", String.valueOf(maxBossFloorKilled));
+        p.setProperty("totalKills",         String.valueOf(totalKills));
+        p.setProperty("bestCombo",          String.valueOf(bestCombo));
+        p.setProperty("muted",              String.valueOf(muted));
+        p.setProperty("lvlHp",              String.valueOf(lvlHp));
+        p.setProperty("lvlRegen",           String.valueOf(lvlRegen));
+        p.setProperty("lvlDmg",             String.valueOf(lvlDmg));
+        p.setProperty("lvlRange",           String.valueOf(lvlRange));
+        p.setProperty("lvlCrit",            String.valueOf(lvlCrit));
+        p.setProperty("lvlSpeed",           String.valueOf(lvlSpeed));
+        p.setProperty("lvlGold",            String.valueOf(lvlGold));
+        p.setProperty("weapon",             selectedWeapon.name());
+
+        p.setProperty("heroFemale",          String.valueOf(heroFemale));
+        p.setProperty("heroArmorId",         String.valueOf(heroArmorId));
+        p.setProperty("heroSkinIdx",         String.valueOf(heroSkinIdx));
+        p.setProperty("heroHairIdx",         String.valueOf(heroHairIdx));
+        p.setProperty("heroPrimaryIdx",      String.valueOf(heroPrimaryIdx));
+        p.setProperty("heroAccentIdx",       String.valueOf(heroAccentIdx));
+        p.setProperty("purchasedArmorsMask", String.valueOf(purchasedArmorsMask));
+
         try (FileOutputStream out = new FileOutputStream(SAVE_FILE)) {
             p.store(out, "Crypt Climber Save Data");
         } catch (IOException ignored) {
         }
+    }
+
+    public boolean hasPurchasedArmor(int armorId) {
+        if (armorId < 0 || armorId >= 31) return false;
+        return (purchasedArmorsMask & (1 << armorId)) != 0;
+    }
+
+    public void markArmorPurchased(int armorId) {
+        if (armorId < 0 || armorId >= 31) return;
+        purchasedArmorsMask |= (1 << armorId);
+        save();
+    }
+
+    public boolean recordBossKillFloor(int floorNum) {
+        if (floorNum > maxBossFloorKilled) {
+            maxBossFloorKilled = floorNum;
+            save();
+            return true;
+        }
+        return false;
     }
 
     public boolean setWeapon(WeaponType w) {

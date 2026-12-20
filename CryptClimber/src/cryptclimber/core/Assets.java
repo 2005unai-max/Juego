@@ -8,7 +8,7 @@ import java.util.Map;
 
 public class Assets {
 
-    public final BufferedImage heroR1, heroR2, heroL1, heroL2;
+    public BufferedImage heroR1, heroR2, heroL1, heroL2;
     public final BufferedImage iconSwordR, iconSwordL, iconCrossbowR, iconCrossbowL;
     public final BufferedImage slime1, slime2;
     public final BufferedImage skelR1, skelR2, skelL1, skelL2;
@@ -391,7 +391,15 @@ public class Assets {
         }, pal);
     }
 
-    private BufferedImage makeSprite(String[] grid, Map<Character, Color> pal) {
+    public void setHeroSprites(BufferedImage r1, BufferedImage r2) {
+        if (r1 == null || r2 == null) return;
+        this.heroR1 = r1;
+        this.heroR2 = r2;
+        this.heroL1 = flipH(r1);
+        this.heroL2 = flipH(r2);
+    }
+
+    public static BufferedImage makeSprite(String[] grid, Map<Character, Color> pal) {
         int h = grid.length;
         int w = grid[0].length();
         BufferedImage img = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
@@ -406,7 +414,7 @@ public class Assets {
         return img;
     }
 
-    private BufferedImage flipH(BufferedImage src) {
+    public static BufferedImage flipH(BufferedImage src) {
         BufferedImage dst = new BufferedImage(src.getWidth(), src.getHeight(), BufferedImage.TYPE_INT_ARGB);
         Graphics2D g = dst.createGraphics();
         g.drawImage(src, src.getWidth(), 0, -src.getWidth(), src.getHeight(), null);

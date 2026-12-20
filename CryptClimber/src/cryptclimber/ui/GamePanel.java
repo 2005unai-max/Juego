@@ -17,6 +17,7 @@ import cryptclimber.model.Relic;
 import cryptclimber.model.WorldItems.*;
 import cryptclimber.systems.BiomeBossSystem;
 import cryptclimber.systems.ExtraEnemySystem;
+import cryptclimber.systems.HeroAppearanceSystem;
 import cryptclimber.systems.HeroClassSystem;
 import cryptclimber.systems.SynergyRelicSystem;
 import cryptclimber.systems.UltimateAbilitySystem;
@@ -24,6 +25,7 @@ import cryptclimber.systems.WeaponSystem;
 import cryptclimber.world.DynamicWorldSystem;
 import cryptclimber.world.LevelManager;
 import cryptclimber.world.SpecialRoomSystem;
+import javax.swing.JFrame;
 import javax.swing.JPanel;
 import javax.swing.SwingUtilities;
 import javax.swing.Timer;
@@ -39,12 +41,25 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     final Set<Integer> keys = new HashSet<>();
     final Point mousePos = new Point(-1, -1);
 
+    // Escalado proporcional de ventana y pantalla completa (F11)
+    private double renderScale = 1.0;
+    private double renderOffsetX = 0.0;
+    private double renderOffsetY = 0.0;
+    private boolean isFullscreen = false;
+    private boolean togglingFullscreen = false;
+    private Rectangle windowedBounds = null;
+    private int prevExtendedState = Frame.NORMAL;
+
     final SaveData save = new SaveData();
     final Assets assets = new Assets();
     final Player player = new Player();
     final LevelManager level = new LevelManager();
     final UILayout ui = new UILayout();
     final GameRenderer renderer = new GameRenderer();
+
+    // Personalización del héroe y editor de aspecto
+    final HeroAppearanceSystem appearance;
+    final AppearanceEditorOverlay appearanceEditor;
 
     // Módulos integrados
     final GameModeSystem gameModes = new GameModeSystem();
@@ -65,6 +80,8 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         (f, b, p, s, r) -> synergies.generateEnhancedChoices(f, b, p, s, r);
 
     // Áreas clicables nuevas (evitan editar UILayout.java)
+    final Rectangle menuAppearanceBtn = new Rectangle(16, 22, 180, 44);
+    final Rectangle charAppearanceBtn = new Rectangle(40, 14, 160, 36);
     final Rectangle menuMuteSafeBtn = new Rectangle(GameConfig.WIDTH - 156, 22, 140, 44);
     final Rectangle[] menuWeaponRects = {
         new Rectangle(42, 270, 220, 78),
@@ -144,7 +161,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     public GamePanel() {
         setPreferredSize(new Dimension(GameConfig.WIDTH, GameConfig.HEIGHT));
-        setBackground(BIOME_BG[0]);
+        setBackground(Color.BLACK);
         setFocusable(true);
         addKeyListener(this);
         addMouseListener(this);
@@ -163,6 +180,8 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         }
 
         save.load();
+        appearance = new HeroAppearanceSystem(save, assets);
+        appearanceEditor = new AppearanceEditorOverlay(appearance, save);
         weaponSystem.load(save);
         heroClass.load();
         checkAndFormatUnlocks();
@@ -205,6 +224,63 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     private void applySettings() {
         timer.setDelay(settings.getFrameDelayMs());
+    }
+
+    private Point toGamePoint(Point p) {
+        double s = (renderScale > 0) ? renderScale : 1.0;
+        int gx = (int) Math.round((p.x - renderOffsetX) / s);
+        int gy = (int) Math.round((p.y - renderOffsetY) / s);
+        return new Point(gx, gy);
+    }
+
+    private void toggleFullscreen() {
+        Window w = SwingUtilities.getWindowAncestor(this);
+        if (!(w instanceof JFrame)) return;
+        JFrame f = (JFrame) w;
+
+        togglingFullscreen = true;
+        keys.clear();
+        try {
+            if (!isFullscreen) {
+                prevExtendedState = f.getExtendedState();
+                if ((prevExtendedState & Frame.MAXIMIZED_BOTH) == 0) {
+                    windowedBounds = f.getBounds();
+                }
+                GraphicsConfiguration gc = f.getGraphicsConfiguration();
+                Rectangle screenBounds = (gc != null)
+                    ? gc.getBounds()
+                    : GraphicsEnvironment.getLocalGraphicsEnvironment()
+                        .getDefaultScreenDevice().getDefaultConfiguration().getBounds();
+
+                f.dispose();
+                f.setUndecorated(true);
+                f.setExtendedState(Frame.NORMAL);
+                f.setBounds(screenBounds);
+                f.setVisible(true);
+                isFullscreen = true;
+            } else {
+                f.dispose();
+                f.setUndecorated(false);
+                if (windowedBounds != null) {
+                    f.setBounds(windowedBounds);
+                } else {
+                    f.pack();
+                    f.setLocationRelativeTo(null);
+                }
+                f.setExtendedState(
+                    (prevExtendedState & Frame.MAXIMIZED_BOTH) != 0 ? JFrame.MAXIMIZED_BOTH : Frame.NORMAL
+                );
+                f.setVisible(true);
+                isFullscreen = false;
+            }
+        } finally {
+            lastFrameNs = System.nanoTime();
+            SwingUtilities.invokeLater(() -> {
+                requestFocusInWindow();
+                togglingFullscreen = false;
+                repaint();
+            });
+        }
     }
 
     private String checkAndFormatUnlocks() {
@@ -363,6 +439,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         settingsOverlay.close();
         buildViewer.close();
         runHistory.close();
+        appearanceEditor.close();
 
         hitStopTimer = 0;
         shakeTimer = 0;
@@ -622,7 +699,8 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             fpsFrameCount = 0;
         }
 
-        boolean uiOverlayOpen = settingsOverlay.isOpen() || buildViewer.isOpen() || runHistory.isOpen();
+        boolean uiOverlayOpen = settingsOverlay.isOpen() || buildViewer.isOpen()
+            || runHistory.isOpen() || appearanceEditor.isOpen();
         if (state == State.PLAYING && !uiOverlayOpen) {
             if (hitStopTimer > 0) hitStopTimer -= dt;
             else updateGame(dt);
@@ -636,6 +714,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         }
         if (settingsOverlay.isOpen()) settingsOverlay.update(dt);
         if (runHistory.isOpen()) runHistory.update(dt);
+        if (appearanceEditor.isOpen()) appearanceEditor.update(dt);
         if (menuFeedbackTimer > 0) menuFeedbackTimer -= dt;
         if (upgFeedbackTimer > 0) upgFeedbackTimer -= dt;
         if (shrineFeedbackTimer > 0) shrineFeedbackTimer -= dt;
@@ -1041,7 +1120,12 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         player.kills++;
         save.totalKills++;
         boolean isBoss = (en.type == 3);
-        if (isBoss) bossKillsRun++;
+        if (isBoss) {
+            bossKillsRun++;
+            if (gameModes.getSelectedMode() != GameModeSystem.GameMode.BOSS_RUSH) {
+                save.recordBossKillFloor(floor);
+            }
+        }
         player.comboCount++;
         player.comboTimer = 3.5;
         if (player.comboCount > player.runBestCombo) player.runBestCombo = player.comboCount;
@@ -1656,13 +1740,47 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     @Override
     protected void paintComponent(Graphics g0) {
         super.paintComponent(g0);
-        renderer.render((Graphics2D) g0, this);
+        Graphics2D g2 = (Graphics2D) g0.create();
+
+        int pw = getWidth();
+        int ph = getHeight();
+        if (pw <= 0 || ph <= 0) {
+            g2.dispose();
+            return;
+        }
+
+        g2.setColor(Color.BLACK);
+        g2.fillRect(0, 0, pw, ph);
+
+        renderScale = Math.min((double) pw / GameConfig.WIDTH, (double) ph / GameConfig.HEIGHT);
+        if (renderScale <= 0) renderScale = 1.0;
+
+        int drawW = (int) Math.round(GameConfig.WIDTH * renderScale);
+        int drawH = (int) Math.round(GameConfig.HEIGHT * renderScale);
+        renderOffsetX = (pw - drawW) / 2.0;
+        renderOffsetY = (ph - drawH) / 2.0;
+
+        g2.translate(renderOffsetX, renderOffsetY);
+        g2.scale(renderScale, renderScale);
+        g2.setClip(0, 0, GameConfig.WIDTH, GameConfig.HEIGHT);
+
+        renderer.render(g2, this);
+        g2.dispose();
     }
 
     @Override
     public void keyPressed(KeyEvent e) {
         int c = e.getKeyCode();
 
+        if (c == KeyEvent.VK_F11) {
+            toggleFullscreen();
+            return;
+        }
+
+        if (appearanceEditor.isOpen()) {
+            appearanceEditor.handleKeyPressed(c);
+            return;
+        }
         if (settingsOverlay.isOpen()) {
             settingsOverlay.handleKeyPress(c);
             return;
@@ -1704,6 +1822,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             else if (c == KeyEvent.VK_Z) cycleHeroClass(-1);
             else if (c == KeyEvent.VK_X) cycleHeroClass(1);
             else if (c >= KeyEvent.VK_5 && c <= KeyEvent.VK_8) pickMenuClass(c - KeyEvent.VK_5);
+            else if (c == KeyEvent.VK_V) { keys.clear(); appearanceEditor.open(); playSfx("select"); }
             else if (keybinds.matches(Action.OPEN_MODES, c)) gameModes.openSelector();
             else if (keybinds.matches(Action.OPEN_HISTORY, c)) runHistory.open();
             else if (c == KeyEvent.VK_SPACE || c == KeyEvent.VK_ENTER) startNewRun();
@@ -1715,6 +1834,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             else if (c == KeyEvent.VK_E) cycleWeapon(1);
             else if (c == KeyEvent.VK_Z) cycleHeroClass(-1);
             else if (c == KeyEvent.VK_X) cycleHeroClass(1);
+            else if (c == KeyEvent.VK_V) { keys.clear(); appearanceEditor.open(); playSfx("select"); }
             else if (c == KeyEvent.VK_ESCAPE || c == KeyEvent.VK_B) state = State.MENU;
             else if (c == KeyEvent.VK_SPACE || c == KeyEvent.VK_ENTER) startNewRun();
             else if (c >= KeyEvent.VK_1 && c <= KeyEvent.VK_7) buyUpgrade(c - KeyEvent.VK_1);
@@ -1789,15 +1909,16 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     @Override
     public void keyTyped(KeyEvent e) {
         if (state == State.MENU && gameModes.isSelectorOpen()
-                && !settingsOverlay.isOpen() && !runHistory.isOpen()) {
+                && !settingsOverlay.isOpen() && !runHistory.isOpen() && !appearanceEditor.isOpen()) {
             gameModes.handleKeyTyped(e.getKeyChar());
         }
     }
 
     @Override
     public void mousePressed(MouseEvent e) {
-        Point pt = e.getPoint();
+        Point pt = toGamePoint(e.getPoint());
 
+        if (appearanceEditor.isOpen()) { appearanceEditor.handleClick(pt.x, pt.y); return; }
         if (settingsOverlay.isOpen()) { settingsOverlay.handleMouseClick(pt.x, pt.y); return; }
         if (buildViewer.isOpen()) { buildViewer.handleMouseClick(pt.x, pt.y); return; }
         if (runHistory.isOpen()) { runHistory.handleMouseClick(pt.x, pt.y); return; }
@@ -1807,6 +1928,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
                 gameModes.handleMouseClick(pt.x, pt.y);
                 return;
             }
+            if (menuAppearanceBtn.contains(pt)) { keys.clear(); appearanceEditor.open(); playSfx("select"); return; }
             if (menuMuteSafeBtn.contains(pt)) { toggleMute(); return; }
             for (int i = 0; i < menuWeaponRects.length; i++) {
                 if (menuWeaponRects[i].contains(pt)) { pickMenuWeapon(i); return; }
@@ -1819,7 +1941,11 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             return;
         }
         if (state == State.CHARACTER) {
-            if (ui.charWeaponToggleBtn.contains(pt)) {
+            if (charAppearanceBtn.contains(pt)) {
+                keys.clear();
+                appearanceEditor.open();
+                playSfx("select");
+            } else if (ui.charWeaponToggleBtn.contains(pt)) {
                 cycleWeapon(1);
             } else if (charClassToggleBtn.contains(pt)) {
                 cycleHeroClass(1);
@@ -1910,16 +2036,18 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     @Override
     public void mouseMoved(MouseEvent e) {
-        mousePos.setLocation(e.getPoint());
-        if (settingsOverlay.isOpen()) { settingsOverlay.handleMouseMove(e.getX(), e.getY()); return; }
-        if (buildViewer.isOpen()) { buildViewer.handleMouseMove(e.getX(), e.getY()); return; }
-        if (runHistory.isOpen()) { runHistory.handleMouseMove(e.getX(), e.getY()); return; }
+        Point pt = toGamePoint(e.getPoint());
+        mousePos.setLocation(pt);
+        if (appearanceEditor.isOpen()) { appearanceEditor.handleMouseMove(pt.x, pt.y); return; }
+        if (settingsOverlay.isOpen()) { settingsOverlay.handleMouseMove(pt.x, pt.y); return; }
+        if (buildViewer.isOpen()) { buildViewer.handleMouseMove(pt.x, pt.y); return; }
+        if (runHistory.isOpen()) { runHistory.handleMouseMove(pt.x, pt.y); return; }
 
         if (state == State.MENU && gameModes.isSelectorOpen()) {
-            gameModes.handleMouseMove(e.getX(), e.getY());
+            gameModes.handleMouseMove(pt.x, pt.y);
         } else if (state == State.SHRINE) {
-            if (specialRooms.isOpen()) specialRooms.handleMouseMove(e.getX(), e.getY());
-            else altarControl.handleMouseMove(e.getX(), e.getY());
+            if (specialRooms.isOpen()) specialRooms.handleMouseMove(pt.x, pt.y);
+            else altarControl.handleMouseMove(pt.x, pt.y);
         }
     }
 
@@ -1941,9 +2069,11 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     @Override
     public void focusLost(FocusEvent e) {
+        if (togglingFullscreen) return;
         keys.clear();
         if (settings.isAutoPauseOnFocusLoss() && state == State.PLAYING
-                && !settingsOverlay.isOpen() && !buildViewer.isOpen() && !runHistory.isOpen()) {
+                && !settingsOverlay.isOpen() && !buildViewer.isOpen()
+                && !runHistory.isOpen() && !appearanceEditor.isOpen()) {
             state = State.PAUSED;
         }
     }

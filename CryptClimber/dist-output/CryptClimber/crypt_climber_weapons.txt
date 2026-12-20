@@ -1,0 +1,4 @@
+#Crypt Climber Extended Weapons
+#Sun Dec 20 19:12:52 CET 2026
+selected=CROSSBOW
+unlocked=SWORD,CROSSBOW,SPEAR,ORBS
