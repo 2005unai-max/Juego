@@ -1,23 +1,23 @@
 #Crypt Climber Save Data
-#Sun Dec 20 19:13:14 CET 2026
-bankGold=45513
-bestCombo=207
+#Mon Dec 21 00:27:16 CET 2026
+bankGold=3
+bestCombo=14
 heroAccentIdx=0
-heroArmorId=12
+heroArmorId=0
 heroFemale=false
 heroHairIdx=0
 heroPrimaryIdx=0
 heroSkinIdx=0
-lvlCrit=10
-lvlDmg=10
-lvlGold=10
-lvlHp=10
-lvlRange=10
-lvlRegen=10
-lvlSpeed=10
-maxBossFloorKilled=93
-maxFloor=96
+lvlCrit=0
+lvlDmg=0
+lvlGold=2
+lvlHp=1
+lvlRange=0
+lvlRegen=0
+lvlSpeed=0
+maxBossFloorKilled=9
+maxFloor=11
 muted=true
 purchasedArmorsMask=0
-totalKills=998
-weapon=RANGED
+totalKills=79
+weapon=SWORD

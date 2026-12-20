@@ -1,5 +1,6 @@
 package cryptclimber.systems;
 
+import static cryptclimber.config.GameConfig.MAX_WEAPON_LEVEL;
 import static cryptclimber.config.GameConfig.MIN_ATTACK_INTERVAL;
 import cryptclimber.config.GameConfig.Rarity;
 import cryptclimber.config.GameConfig.WeaponType;
@@ -34,25 +35,25 @@ public class WeaponSystem {
         SWORD(
             "Espada 360°",
             "Corte circular automático a tu alrededor.",
-            WeaponType.SWORD, 1.0, 24, 6, 0, "Inicial",
+            WeaponType.SWORD, 1.0, 24, 4, 0, "Inicial",
             new Color(115, 225, 255)
         ),
         CROSSBOW(
             "Ballesta Arcana",
             "Dispara virotes arcanos al enemigo más cercano.",
-            WeaponType.RANGED, 2.0, 32, 8, 0, "Inicial",
+            WeaponType.RANGED, 2.0, 32, 5, 0, "Inicial",
             new Color(90, 255, 210)
         ),
         SPEAR(
             "Lanza Astral",
             "Estocada larga que perfora a todos en línea recta.",
-            WeaponType.SWORD, 0.88, 28, 7, 90, "Piso 2 o 25 bajas",
+            WeaponType.SWORD, 0.88, 26, 4, 150, "Piso 2 o 25 bajas",
             new Color(255, 196, 82)
         ),
         ORBS(
             "Orbes Orbitales",
             "Esferas giratorias que dañan y bloquean proyectiles.",
-            WeaponType.RANGED, 0.58, 17, 4, 160, "Piso 4 o 80 bajas",
+            WeaponType.RANGED, 0.62, 16, 2, 280, "Piso 4 o 80 bajas",
             new Color(196, 118, 255)
         );
 
@@ -251,7 +252,7 @@ public class WeaponSystem {
      */
     public void applyBaseStats(Player player, SaveData save) {
         if (player == null || save == null) return;
-        player.weaponDamage = getBaseDamage(selected, save);
+        player.setBaseWeaponDamage(getBaseDamage(selected, save));
         player.attackInterval = selected.baseInterval;
         if (selected == WeaponKind.SPEAR) {
             player.swordRange = getSpearLength(player, save);
@@ -284,31 +285,39 @@ public class WeaponSystem {
 
         Rarity before = player.getWeaponRarity();
         boolean gainedCrit = false;
+        boolean gainedCritMult = false;
         boolean gainedOrb = false;
+        boolean hitMax = false;
         int prevOrbs = getOrbCount(player);
 
         for (int i = 0; i < levels; i++) {
+            if (player.weaponLevel >= MAX_WEAPON_LEVEL) {
+                hitMax = true;
+                break;
+            }
             player.weaponLevel++;
             if (selected == WeaponKind.SPEAR) {
-                player.weaponDamage *= 1.19;
-                player.swordRange = Math.min(340, player.swordRange + 14);
-                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.93);
+                player.swordRange = Math.min(300, player.swordRange + 11);
+                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.96);
                 if (player.weaponLevel >= 3 && player.weaponLevel % 2 == 1) {
-                    player.critChance = Math.min(0.90, player.critChance + 0.04);
+                    player.critChance = Math.min(0.85, player.critChance + 0.03);
                     gainedCrit = true;
                 }
-                if (player.weaponLevel == 5 || player.weaponLevel == 8) {
-                    player.critMult += 0.20;
+                if (player.weaponLevel == 5 || player.weaponLevel == 9) {
+                    double prev = player.critMult;
+                    player.addCritMult(0.15);
+                    if (player.critMult > prev) gainedCritMult = true;
                 }
             } else {
-                player.weaponDamage *= 1.17;
-                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.94);
+                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.96);
                 if (player.weaponLevel >= 3 && player.weaponLevel % 2 == 1) {
-                    player.critChance = Math.min(0.90, player.critChance + 0.03);
+                    player.critChance = Math.min(0.85, player.critChance + 0.03);
                     gainedCrit = true;
                 }
             }
         }
+
+        player.recalculateWeaponDamage();
 
         int newOrbs = getOrbCount(player);
         if (selected == WeaponKind.ORBS && newOrbs > prevOrbs) gainedOrb = true;
@@ -316,12 +325,14 @@ public class WeaponSystem {
         StringBuilder sb = new StringBuilder();
         if (selected == WeaponKind.SPEAR) {
             sb.append(String.format(Locale.US, "Daño %.0f • Largo %.0f", player.weaponDamage, getSpearLength(player, save)));
-            if (gainedCrit) sb.append(" • +4% crit");
+            if (gainedCrit) sb.append(" • +3% crit");
+            if (gainedCritMult) sb.append(" • +0.15x crit");
         } else {
             sb.append(String.format(Locale.US, "Daño %.0f • %d orbes", player.weaponDamage, newOrbs));
             if (gainedOrb) sb.append(" • +1 orbe");
             if (gainedCrit) sb.append(" • +3% crit");
         }
+        if (hitMax || player.isMaxWeaponLevel()) sb.append(" • MÁX");
         return new Player.UpgradeSummary(before, player.getWeaponRarity(), sb.toString());
     }
 
@@ -343,19 +354,17 @@ public class WeaponSystem {
 
         // Limpia enfriamientos de enemigos eliminados o expirados
         Set<Enemy> aliveSet = (enemies != null) ? new HashSet<>(enemies) : new HashSet<>();
-        Iterator<Map.Entry<Enemy, Double>> cit = orbHitCooldowns.entrySet().iterator();
-        while (cit.hasNext()) {
-            Map.Entry<Enemy, Double> entry = cit.next();
+        orbHitCooldowns.entrySet().removeIf(entry -> {
             double nextCd = entry.getValue() - dt;
             if (nextCd <= 0 || !aliveSet.contains(entry.getKey())) {
-                cit.remove();
-            } else {
-                entry.setValue(nextCd);
+                return true;
             }
-        }
+            entry.setValue(nextCd);
+            return false;
+        });
 
-        double spinSpeed = Math.min(6.8,
-            2.8 + Math.max(0.0, 1.2 - player.attackInterval) * 2.4 + (player.weaponLevel - 1) * 0.22);
+        double spinSpeed = Math.min(6.0,
+            2.8 + Math.max(0.0, 1.2 - player.attackInterval) * 2.1 + (player.weaponLevel - 1) * 0.18);
         orbitAngle += spinSpeed * dt;
 
         double cx = player.px + player.pw / 2.0;
@@ -367,7 +376,7 @@ public class WeaponSystem {
             ? new Color(255, 132, 42)
             : (player.weaponLevel >= 2 ? player.getWeaponRarity().color : selected.accent);
 
-        double hitCd = Math.max(0.22, player.attackInterval * 0.85);
+        double hitCd = Math.max(0.28, player.attackInterval * 0.85);
 
         for (int i = 0; i < orbCount; i++) {
             double ang = orbitAngle + (i * (Math.PI * 2.0) / orbCount);
@@ -430,7 +439,7 @@ public class WeaponSystem {
         player.facingRight = Math.cos(baseAngle) >= 0;
 
         double length = getSpearLength(player, save);
-        double halfWidth = 14 + Math.min(10, (player.weaponLevel - 1) * 1.5);
+        double halfWidth = 14 + Math.min(8, (player.weaponLevel - 1) * 1.2);
         Color col = player.fireBlade
             ? new Color(255, 138, 42)
             : (player.weaponLevel >= 2 ? player.getWeaponRarity().color : selected.accent);
@@ -441,7 +450,7 @@ public class WeaponSystem {
         for (int i = 0; i < thrustCount; i++) {
             double spread = (i == 0) ? 0.0 : ((i == 1) ? 0.16 : -0.16);
             double ang = baseAngle + spread;
-            double dmgMult = (i == 0) ? 1.0 : 0.7;
+            double dmgMult = (i == 0) ? 1.0 : 0.65;
             double len = (i == 0) ? length : length * 0.85;
 
             activeThrusts.add(new ThrustEffect(cx, cy, ang, len, halfWidth, 0.22, col, player.fireBlade));
@@ -649,13 +658,13 @@ public class WeaponSystem {
 
     public int getOrbCount(Player player) {
         if (player == null) return 2;
-        return Math.min(7, 2 + (player.weaponLevel - 1) / 2 + player.extraProjectiles);
+        return Math.min(6, 2 + (player.weaponLevel - 1) / 3 + player.extraProjectiles);
     }
 
     public double getOrbitRadius(Player player, SaveData save) {
         int lvlRange = (save != null) ? save.lvlRange : 0;
         int wLvl = (player != null) ? player.weaponLevel : 1;
-        return Math.min(148.0, 72.0 + lvlRange * 7.0 + (wLvl - 1) * 6.0);
+        return Math.min(140.0, 72.0 + lvlRange * 6.0 + (wLvl - 1) * 5.0);
     }
 
     public double getOrbVisualRadius(Player player) {
@@ -666,7 +675,7 @@ public class WeaponSystem {
     public double getSpearLength(Player player, SaveData save) {
         int lvlRange = (save != null) ? save.lvlRange : 0;
         int wLvl = (player != null) ? player.weaponLevel : 1;
-        return Math.min(340.0, 155.0 + lvlRange * 16.0 + (wLvl - 1) * 14.0);
+        return Math.min(300.0, 155.0 + lvlRange * 13.0 + (wLvl - 1) * 11.0);
     }
 
     public WeaponKind getSelected() { return selected; }

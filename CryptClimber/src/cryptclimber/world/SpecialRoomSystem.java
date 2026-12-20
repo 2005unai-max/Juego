@@ -66,6 +66,7 @@ public class SpecialRoomSystem {
         final Color accent;
         final int goldCost;
         final boolean fullHealCheck;
+        final boolean maxHpFloorCheck;
         final boolean mysteryRelic;
         final Runnable applyBenefit;
         final Runnable applyCurse;
@@ -73,7 +74,7 @@ public class SpecialRoomSystem {
 
         Offer(String iconId, String title, String desc, String penaltyText,
               Rarity rarity, Color accent, int goldCost,
-              boolean fullHealCheck, boolean mysteryRelic,
+              boolean fullHealCheck, boolean maxHpFloorCheck, boolean mysteryRelic,
               Runnable applyBenefit, Runnable applyCurse) {
             this.iconId = iconId;
             this.title = title;
@@ -83,6 +84,7 @@ public class SpecialRoomSystem {
             this.accent = accent;
             this.goldCost = goldCost;
             this.fullHealCheck = fullHealCheck;
+            this.maxHpFloorCheck = maxHpFloorCheck;
             this.mysteryRelic = mysteryRelic;
             this.applyBenefit = applyBenefit;
             this.applyCurse = applyCurse;
@@ -96,7 +98,7 @@ public class SpecialRoomSystem {
 
     private final List<Offer> offers = new ArrayList<>();
     private final List<Rectangle> cardBounds = new ArrayList<>();
-    private final Rectangle continueBtn = new Rectangle((WIDTH - 300) / 2, 512, 300, 44);
+    private final Rectangle continueBtn = new Rectangle((WIDTH - 300) / 2, 514, 300, 44);
     private int hoveredIdx = 0;
     private boolean continueHovered = false;
 
@@ -114,6 +116,7 @@ public class SpecialRoomSystem {
         currentRoom = RoomType.NORMAL_ALTAR;
         lastRoomType = RoomType.NORMAL_ALTAR;
         open = false;
+        currentFloor = 1;
         offers.clear();
         cardBounds.clear();
         hoveredIdx = 0;
@@ -128,27 +131,34 @@ public class SpecialRoomSystem {
     }
 
     /**
-     * Decide qué sala aparecerá tras despejar un piso.
+     * Decide qué sala aparecerá tras despejar un piso y actualiza el historial.
      * En pisos de jefe y en el piso 1 se mantiene el Altar normal; a partir del piso 2
-     * alterna entre Mercader Errante, Altar Maldito y Altar normal sin repetir dos especiales seguidas.
+     * evita repetir el mismo tipo de sala especial dos veces seguidas.
      */
     public RoomType rollNextRoomType(int floorCleared, boolean wasBossFloor, Random rand) {
         if (wasBossFloor || floorCleared <= 1 || rand == null) {
+            lastRoomType = RoomType.NORMAL_ALTAR;
             return RoomType.NORMAL_ALTAR;
         }
         if (floorCleared == 2) {
+            lastRoomType = RoomType.MERCHANT;
             return RoomType.MERCHANT;
         }
         double roll = rand.nextDouble();
+        RoomType chosen;
         if (lastRoomType == RoomType.MERCHANT) {
-            return (roll < 0.45) ? RoomType.CURSED_ALTAR : RoomType.NORMAL_ALTAR;
+            chosen = (roll < 0.45) ? RoomType.CURSED_ALTAR : RoomType.NORMAL_ALTAR;
+        } else if (lastRoomType == RoomType.CURSED_ALTAR) {
+            chosen = (roll < 0.50) ? RoomType.MERCHANT : RoomType.NORMAL_ALTAR;
+        } else if (roll < 0.42) {
+            chosen = RoomType.MERCHANT;
+        } else if (roll < 0.75) {
+            chosen = RoomType.CURSED_ALTAR;
+        } else {
+            chosen = RoomType.NORMAL_ALTAR;
         }
-        if (lastRoomType == RoomType.CURSED_ALTAR) {
-            return (roll < 0.50) ? RoomType.MERCHANT : RoomType.NORMAL_ALTAR;
-        }
-        if (roll < 0.42) return RoomType.MERCHANT;
-        if (roll < 0.75) return RoomType.CURSED_ALTAR;
-        return RoomType.NORMAL_ALTAR;
+        lastRoomType = chosen;
+        return chosen;
     }
 
     public void openRoom(RoomType type, int floorNum, Player player,
@@ -174,7 +184,7 @@ public class SpecialRoomSystem {
             layoutCards(offers.size(), 205, 266, 20, 174);
         } else {
             buildCursedOffers(player, callbacks, safeRand);
-            layoutCards(offers.size(), 264, 286, 28, 168);
+            layoutCards(offers.size(), 264, 296, 28, 174);
         }
         this.open = true;
     }
@@ -187,18 +197,20 @@ public class SpecialRoomSystem {
 
     private void buildMerchantOffers(Player player, RoomCallbacks cb, Random rand) {
         double priceScale = 1.0 + Math.min(0.85, (currentFloor - 1) * 0.08);
+        boolean hasShieldCb = (cb != null && cb.onGrantFloorShield != null);
+        boolean hasUltCb = (cb != null && cb.onFillUltimate != null);
         List<Offer> pool = new ArrayList<>();
 
         pool.add(new Offer("potion", "Elixir Vital",
             "Restaura el 100% de tu vida actual.", null,
             Rarity.COMMON, new Color(92, 245, 148),
-            scalePrice(32, priceScale), true, false,
+            scalePrice(32, priceScale), true, false, false,
             () -> { if (player != null) player.hp = player.maxHp; }, null));
 
         pool.add(new Offer("heart", "Corazón Forjado",
             "+25 HP máx y cura 25 HP al instante.", null,
             Rarity.UNCOMMON, new Color(255, 102, 128),
-            scalePrice(52, priceScale), false, false,
+            scalePrice(52, priceScale), false, false, false,
             () -> {
                 if (player != null) {
                     player.maxHp += 25;
@@ -209,7 +221,7 @@ public class SpecialRoomSystem {
         pool.add(new Offer("forge", "Piedra de Afilar",
             "Mejora +1 nivel tu arma equipada.", null,
             Rarity.RARE, new Color(255, 198, 72),
-            scalePrice(64, priceScale), false, false,
+            scalePrice(64, priceScale), false, false, false,
             () -> {
                 if (cb != null && cb.onForgeWeapon != null) cb.onForgeWeapon.run();
                 else if (player != null) player.weaponDamage *= 1.18;
@@ -218,13 +230,13 @@ public class SpecialRoomSystem {
         pool.add(new Offer("blade", "Tónico de Acero",
             "+18% daño de arma para toda la partida.", null,
             Rarity.UNCOMMON, new Color(255, 138, 62),
-            scalePrice(48, priceScale), false, false,
+            scalePrice(48, priceScale), false, false, false,
             () -> { if (player != null) player.weaponDamage *= 1.18; }, null));
 
         pool.add(new Offer("crit", "Lente de Precisión",
             "+8% prob. crítico y +0.15x daño crítico.", null,
             Rarity.RARE, new Color(255, 224, 96),
-            scalePrice(54, priceScale), false, false,
+            scalePrice(54, priceScale), false, false, false,
             () -> {
                 if (player != null) {
                     player.critChance = Math.min(0.90, player.critChance + 0.08);
@@ -235,7 +247,7 @@ public class SpecialRoomSystem {
         pool.add(new Offer("boots", "Botas de Seda",
             "+26 velocidad y -0.08s recarga de dash.", null,
             Rarity.COMMON, new Color(115, 225, 255),
-            scalePrice(38, priceScale), false, false,
+            scalePrice(38, priceScale), false, false, false,
             () -> {
                 if (player != null) {
                     player.playerSpeed += 26;
@@ -244,26 +256,40 @@ public class SpecialRoomSystem {
             }, null));
 
         pool.add(new Offer("shield", "Égida Portátil",
-            "Reactiva el escudo de piso y +0.15 HP/s.", null,
+            hasShieldCb
+                ? "Reactiva el escudo de piso y +0.15 HP/s."
+                : "+0.35 HP/s de regen y cura +20 HP.",
+            null,
             Rarity.UNCOMMON, new Color(108, 196, 255),
-            scalePrice(46, priceScale), false, false,
+            scalePrice(46, priceScale), false, false, false,
             () -> {
-                if (player != null) player.hpRegen += 0.15;
-                if (cb != null && cb.onGrantFloorShield != null) cb.onGrantFloorShield.run();
+                if (hasShieldCb) {
+                    if (player != null) player.hpRegen += 0.15;
+                    cb.onGrantFloorShield.run();
+                } else if (player != null) {
+                    player.hpRegen += 0.35;
+                    player.hp = Math.min(player.maxHp, player.hp + 20);
+                }
             }, null));
 
         pool.add(new Offer("ult", "Frasco de Éter",
-            "Carga ULT al 100% y -10% recarga de arma.", null,
+            hasUltCb
+                ? "Carga ULT al 100% y -10% recarga de arma."
+                : "-10% recarga de arma y -0.08s recarga de dash.",
+            null,
             Rarity.RARE, new Color(196, 118, 255),
-            scalePrice(44, priceScale), false, false,
+            scalePrice(44, priceScale), false, false, false,
             () -> {
                 if (player != null) {
                     player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.90);
+                    if (!hasUltCb) {
+                        player.dashMaxCooldown = Math.max(0.26, player.dashMaxCooldown - 0.08);
+                    }
                 }
-                if (cb != null && cb.onFillUltimate != null) cb.onFillUltimate.run();
+                if (hasUltCb) cb.onFillUltimate.run();
             }, null));
 
-        // Asegura siempre una Poción o Reliquia Misteriosa entre las 4 opciones
+        // 3 ofertas aleatorias del catálogo + Reliquia Misteriosa fija en la 4.ª casilla
         Collections.shuffle(pool, rand);
         for (int i = 0; i < 3 && i < pool.size(); i++) {
             offers.add(pool.get(i));
@@ -272,7 +298,7 @@ public class SpecialRoomSystem {
         offers.add(new Offer("mystery", "Reliquia Misteriosa",
             "Otorga una reliquia aleatoria Rara o mejor.", null,
             Rarity.EPIC, new Color(214, 108, 255),
-            scalePrice(76, priceScale), false, true,
+            scalePrice(76, priceScale), false, false, true,
             () -> {
                 if (cb != null && cb.onMysteryRelic != null) {
                     cb.onMysteryRelic.run();
@@ -288,7 +314,7 @@ public class SpecialRoomSystem {
         pool.add(new Offer("skull", "Pacto del Rey Caído",
             "+40% daño de arma y +12% prob. crítica.",
             "-25 HP máx permanente.",
-            Rarity.LEGENDARY, new Color(255, 86, 108), 0, false, false,
+            Rarity.LEGENDARY, new Color(255, 86, 108), 0, false, true, false,
             () -> {
                 if (player != null) {
                     player.weaponDamage *= 1.40;
@@ -306,7 +332,7 @@ public class SpecialRoomSystem {
         pool.add(new Offer("heart", "Sangre de Basalto",
             "+55 HP máx y cura 55 HP al instante.",
             "Enemigos +20% HP toda la partida.",
-            Rarity.EPIC, new Color(212, 92, 255), 0, false, false,
+            Rarity.EPIC, new Color(212, 92, 255), 0, false, false, false,
             () -> {
                 if (player != null) {
                     player.maxHp += 55;
@@ -321,7 +347,7 @@ public class SpecialRoomSystem {
         pool.add(new Offer("blade", "Hoja del Vacío",
             "-28% recarga de arma y +1 proyectil extra.",
             "Recibes +22% de daño.",
-            Rarity.LEGENDARY, new Color(255, 168, 62), 0, false, false,
+            Rarity.LEGENDARY, new Color(255, 168, 62), 0, false, false, false,
             () -> {
                 if (player != null) {
                     player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.72);
@@ -336,7 +362,7 @@ public class SpecialRoomSystem {
         pool.add(new Offer("forge", "Corona Avariciosa",
             "+65% oro obtenido y +1 nivel de arma.",
             "Enemigos +16% velocidad.",
-            Rarity.EPIC, new Color(255, 214, 72), 0, false, false,
+            Rarity.EPIC, new Color(255, 214, 72), 0, false, false, false,
             () -> {
                 if (player != null) player.runGoldBonus += 0.65;
                 if (cb != null && cb.onForgeWeapon != null) cb.onForgeWeapon.run();
@@ -350,7 +376,7 @@ public class SpecialRoomSystem {
         pool.add(new Offer("crit", "Alma Efímera",
             "+0.45x daño crítico y +15% prob. crítica.",
             "Pierdes el 45% de tu HP actual.",
-            Rarity.LEGENDARY, new Color(115, 232, 255), 0, false, false,
+            Rarity.LEGENDARY, new Color(115, 232, 255), 0, false, false, false,
             () -> {
                 if (player != null) {
                     player.critMult += 0.45;
@@ -365,9 +391,9 @@ public class SpecialRoomSystem {
             }));
 
         pool.add(new Offer("boots", "Ceniza Maldita",
-            "+1 salto aéreo y -28% recarga de dash.",
+            "+1 salto aéreo y -0.12s recarga de dash.",
             "Enemigos +15% HP y +10% vel.",
-            Rarity.EPIC, new Color(128, 255, 178), 0, false, false,
+            Rarity.EPIC, new Color(128, 255, 178), 0, false, false, false,
             () -> {
                 if (player != null) {
                     player.maxJumps++;
@@ -439,12 +465,14 @@ public class SpecialRoomSystem {
             return new ActionResult(false, true, 0, "Continuando");
         }
 
+        if (offers.isEmpty()) return ActionResult.none();
+
         if (keyCode == KeyEvent.VK_LEFT || keyCode == KeyEvent.VK_A) {
-            hoveredIdx = (hoveredIdx - 1 + offers.size()) % Math.max(1, offers.size());
+            hoveredIdx = (hoveredIdx - 1 + offers.size()) % offers.size();
             return ActionResult.none();
         }
         if (keyCode == KeyEvent.VK_RIGHT || keyCode == KeyEvent.VK_D) {
-            hoveredIdx = (hoveredIdx + 1) % Math.max(1, offers.size());
+            hoveredIdx = (hoveredIdx + 1) % offers.size();
             return ActionResult.none();
         }
         if (keyCode == KeyEvent.VK_ENTER) {
@@ -484,19 +512,25 @@ public class SpecialRoomSystem {
             if (off.applyBenefit != null) off.applyBenefit.run();
             if (texts != null && player != null) {
                 texts.add(new FloatingText(player.px - 18, player.py - 22,
-                    "¡" + off.title.toUpperCase() + "!", off.accent, 1.1));
+                    "¡" + off.title.toUpperCase(Locale.ROOT) + "!", off.accent, 1.1));
             }
             showStatus("¡Compra realizada: " + off.title + "!", new Color(115, 255, 178));
             return new ActionResult(true, false, off.goldCost, off.title);
         }
 
-        // Altar Maldito: permite un solo pacto y luego cierra la sala
+        // Altar Maldito: impide pactos sin coste cuando el HP máx ya tocó el suelo de 40
+        if (off.maxHpFloorCheck && player != null && player.maxHp <= 40.0) {
+            showStatus("Tu HP máx ya está en el límite (40).", new Color(255, 148, 162));
+            return ActionResult.none();
+        }
+
+        // Permite un solo pacto y luego cierra la sala
         off.purchased = true;
         if (off.applyBenefit != null) off.applyBenefit.run();
         if (off.applyCurse != null) off.applyCurse.run();
         if (texts != null && player != null) {
             texts.add(new FloatingText(player.px - 36, player.py - 26,
-                "¡PACTO: " + off.title.toUpperCase() + "!", off.accent, 1.8));
+                "¡PACTO: " + off.title.toUpperCase(Locale.ROOT) + "!", off.accent, 1.8));
         }
         close();
         return new ActionResult(true, true, 0, "¡Pacto sellado!");
@@ -526,13 +560,13 @@ public class SpecialRoomSystem {
         // Encabezado
         g.setFont(new Font("Monospaced", Font.BOLD, 30));
         String title = isMerchant ? "MERCADER ERRANTE" : "ALTAR MALDITO";
-        drawCenteredString(g, title, WIDTH / 2, 76, theme);
+        drawCenteredString(g, title, WIDTH / 2, 74, theme);
 
         g.setFont(new Font("Monospaced", Font.PLAIN, 14));
         String sub = isMerchant
             ? "Gasta tu oro antes de bajar al siguiente piso"
             : "Elige 1 pacto Épico o Legendario... o rechaza el sacrificio";
-        drawCenteredString(g, sub, WIDTH / 2, 104, new Color(220, 215, 235));
+        drawCenteredString(g, sub, WIDTH / 2, 100, new Color(220, 215, 235));
 
         // Indicador de oro o de vida/maldiciones
         String badgeText = isMerchant
@@ -546,11 +580,23 @@ public class SpecialRoomSystem {
         int bw = bfm.stringWidth(badgeText) + 28;
         int bx = (WIDTH - bw) / 2;
         g.setColor(new Color(28, 22, 42, 230));
-        g.fillRoundRect(bx, 118, bw, 28, 8, 8);
+        g.fillRoundRect(bx, 114, bw, 26, 8, 8);
         g.setColor(theme);
-        g.drawRoundRect(bx, 118, bw, 28, 8, 8);
+        g.drawRoundRect(bx, 114, bw, 26, 8, 8);
         g.setColor(isMerchant ? new Color(255, 228, 128) : new Color(255, 192, 205));
-        g.drawString(badgeText, bx + 14, 137);
+        g.drawString(badgeText, bx + 14, 132);
+
+        // Resumen acumulado de maldiciones activas
+        if (!isMerchant && !activeCurses.isEmpty()) {
+            int hpPct = (int) Math.round((curseEnemyHpMult - 1.0) * 100.0);
+            int spdPct = (int) Math.round((curseEnemySpeedMult - 1.0) * 100.0);
+            int dmgPct = (int) Math.round((cursePlayerDmgTakenMult - 1.0) * 100.0);
+            String summary = String.format(Locale.US,
+                "Acumulado:  HP enem. +%d%%  •  Vel. enem. +%d%%  •  Daño recibido +%d%%",
+                hpPct, spdPct, dmgPct);
+            g.setFont(new Font("Monospaced", Font.PLAIN, 11));
+            drawCenteredString(g, summary, WIDTH / 2, 158, new Color(255, 152, 168));
+        }
 
         // Tarjetas
         for (int i = 0; i < offers.size(); i++) {
@@ -578,7 +624,7 @@ public class SpecialRoomSystem {
             g.setColor(new Color(200, 195, 220));
             g.drawString("[" + (i + 1) + "]", r.x + 12, r.y + 20);
 
-            // Etiqueta de rareza
+            // Etiqueta de rareza sincronizada con GameConfig.Rarity
             String rarTxt = rarityLabel(off.rarity);
             FontMetrics rfm = g.getFontMetrics();
             g.setColor(off.accent);
@@ -615,22 +661,22 @@ public class SpecialRoomSystem {
                 g.setFont(new Font("Monospaced", Font.BOLD, 13));
                 drawCenteredString(g, priceTxt, iconCx, pillY + 20, pillColor);
             } else {
-                int penY = r.y + r.height - 74;
+                int penY = r.y + r.height - 80;
                 g.setColor(new Color(145, 24, 48, 135));
-                g.fillRoundRect(r.x + 14, penY, r.width - 28, 56, 8, 8);
+                g.fillRoundRect(r.x + 14, penY, r.width - 28, 62, 8, 8);
                 g.setColor(new Color(255, 92, 118));
-                g.drawRoundRect(r.x + 14, penY, r.width - 28, 56, 8, 8);
+                g.drawRoundRect(r.x + 14, penY, r.width - 28, 62, 8, 8);
                 g.setFont(new Font("Monospaced", Font.BOLD, 11));
                 drawCenteredString(g, "SACRIFICIO:", iconCx, penY + 18, new Color(255, 148, 162));
                 g.setFont(new Font("Monospaced", Font.PLAIN, 11));
-                drawWrappedText(g, off.penaltyText, r.x + 22, penY + 35, r.width - 44, 14, Color.WHITE);
+                drawWrappedText(g, off.penaltyText, r.x + 22, penY + 35, r.width - 44, 15, Color.WHITE);
             }
         }
 
         // Mensaje de estado temporal
         if (statusTimer > 0 && !statusMsg.isEmpty()) {
             g.setFont(new Font("Monospaced", Font.BOLD, 14));
-            drawCenteredString(g, statusMsg, WIDTH / 2, 492, statusColor);
+            drawCenteredString(g, statusMsg, WIDTH / 2, 494, statusColor);
         }
 
         // Botón continuar / rechazar
@@ -735,7 +781,6 @@ public class SpecialRoomSystem {
                     4
                 );
                 g.fillPolygon(chest);
-                g.setColor(Color.WHITE);
                 g.setFont(new Font("Monospaced", Font.BOLD, 16));
                 drawCenteredString(g, "?", cx, cy + 7, new Color(26, 22, 40));
                 break;
@@ -743,14 +788,7 @@ public class SpecialRoomSystem {
     }
 
     private String rarityLabel(Rarity r) {
-        if (r == null) return "COMÚN";
-        switch (r) {
-            case UNCOMMON:  return "INCOMÚN";
-            case RARE:      return "RARA";
-            case EPIC:      return "ÉPICA";
-            case LEGENDARY: return "LEGENDARIA";
-            default:        return "COMÚN";
-        }
+        return (r != null) ? r.label : Rarity.COMMON.label;
     }
 
     private void drawCenteredString(Graphics2D g, String text, int cx, int y, Color col) {

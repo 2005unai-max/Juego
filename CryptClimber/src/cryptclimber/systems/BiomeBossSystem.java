@@ -26,7 +26,7 @@ public class BiomeBossSystem {
             "FURIA DE LA CRIPTA",
             new Color(235, 68, 96),
             new Color(255, 198, 128),
-            1.00, 1.00, 1.95, 1.42
+            1.15, 1.00, 1.85, 1.35
         ),
         LAVA_TITAN(
             "COLOSO DE MAGMA",
@@ -34,7 +34,7 @@ public class BiomeBossSystem {
             "ERUPCIÓN VOLCÁNICA",
             new Color(255, 108, 36),
             new Color(255, 224, 96),
-            1.14, 0.94, 2.15, 1.55
+            1.35, 0.96, 2.00, 1.45
         ),
         FROST_EMPRESS(
             "EMPERATRIZ GLACIAL",
@@ -42,7 +42,7 @@ public class BiomeBossSystem {
             "VENTISCA PERPETUA",
             new Color(92, 218, 255),
             new Color(220, 248, 255),
-            1.08, 1.08, 1.90, 1.45
+            1.28, 1.06, 1.82, 1.35
         ),
         ASTRAL_ARCHON(
             "ARCONTE ASTRAL",
@@ -50,7 +50,7 @@ public class BiomeBossSystem {
             "SINGULARIDAD",
             new Color(198, 108, 255),
             new Color(255, 228, 130),
-            1.22, 1.12, 2.00, 1.38
+            1.45, 1.10, 1.88, 1.30
         );
 
         public final String bossName;
@@ -145,8 +145,8 @@ public class BiomeBossSystem {
     private Variant variant = Variant.CRYPT_KING;
     private int floorNum = 3;
     private int phase = 1;
-    private double attackTimer = 1.6;
-    private double teleportTimer = 5.5;
+    private double attackTimer = 1.65;
+    private double teleportTimer = 5.8;
     private double enrageFlash = 0.0;
     private double ghostHpRatio = 1.0;
     private int attackCounter = 0;
@@ -157,8 +157,8 @@ public class BiomeBossSystem {
     public void clear() {
         activeBoss = null;
         phase = 1;
-        attackTimer = 1.6;
-        teleportTimer = 5.5;
+        attackTimer = 1.65;
+        teleportTimer = 5.8;
         enrageFlash = 0.0;
         ghostHpRatio = 1.0;
         attackCounter = 0;
@@ -177,11 +177,13 @@ public class BiomeBossSystem {
         this.floorNum = Math.max(1, floorNum);
         this.variant = getVariantForFloor(this.floorNum);
         this.phase = 1;
-        this.attackTimer = 1.5;
-        this.teleportTimer = 5.5;
+        this.attackTimer = 1.65;
+        this.teleportTimer = 5.8;
         this.ghostHpRatio = 1.0;
 
-        boss.maxHp *= variant.hpMult;
+        int loop = (this.floorNum - 1) / 12;
+        double depthMult = 1.0 + loop * 0.40 + Math.max(0, this.floorNum - 3) * 0.08;
+        boss.maxHp *= variant.hpMult * depthMult;
         boss.hp = boss.maxHp;
         boss.speed *= variant.speedMult;
 
@@ -248,8 +250,8 @@ public class BiomeBossSystem {
             if (variant == Variant.ASTRAL_ARCHON && phase == 2 && level != null && rand != null) {
                 teleportTimer -= enemyDt;
                 if (teleportTimer <= 0) {
-                    teleportTimer = 5.2 + rand.nextDouble() * 1.8;
-                    performAstralTeleport(player, level, onBurst);
+                    teleportTimer = 5.8 + rand.nextDouble() * 1.8;
+                    performAstralTeleport(player, level, onBurst, rand);
                 }
             }
         }
@@ -260,8 +262,8 @@ public class BiomeBossSystem {
     private void triggerPhase2(List<FloatingText> texts, BurstCallback onBurst) {
         phase = 2;
         enrageFlash = 1.25;
-        attackTimer = 0.72; // breve margen visual antes de desatar el nuevo patrón
-        activeBoss.speed *= 1.18;
+        attackTimer = 0.85; // margen visual antes de desatar el nuevo patrón
+        activeBoss.speed *= 1.15;
 
         double cx = activeBoss.x + activeBoss.w / 2.0;
         double cy = activeBoss.y + activeBoss.h / 2.0;
@@ -284,7 +286,7 @@ public class BiomeBossSystem {
         double px = player.px + player.pw / 2.0;
         double py = player.py + player.ph / 2.0;
         double aim = Math.atan2(py - cy, px - cx);
-        double baseDmg = 16.0 + Math.min(18.0, floorNum * 0.9);
+        double baseDmg = 15.0 + Math.min(24.0, floorNum * 1.15);
 
         rings.add(new RingFx(cx, cy, 10, 56, 0.25, variant.secondaryColor, 3f));
 
@@ -292,7 +294,7 @@ public class BiomeBossSystem {
             case CRYPT_KING: {
                 int count = (phase == 2) ? 7 : 5;
                 double spread = (phase == 2) ? 0.22 : 0.20;
-                double speed = (phase == 2) ? 285.0 : 250.0;
+                double speed = (phase == 2) ? 280.0 : 248.0;
                 int half = count / 2;
                 for (int i = -half; i <= half; i++) {
                     double a = aim + i * spread;
@@ -303,10 +305,10 @@ public class BiomeBossSystem {
                 if (phase == 2 && attackCounter % 2 == 0) {
                     // Dos orbes laterales rápidos adicionales
                     double sideDir = (px >= cx) ? 1.0 : -1.0;
-                    orbs.add(new BossOrb(cx, cy + 12, sideDir * 355.0, -40.0,
+                    orbs.add(new BossOrb(cx, cy + 12, sideDir * 335.0, -40.0,
                         9.0, baseDmg + 3, 0.0, 0.0, 0.0, true, 0,
                         new Color(255, 45, 78), Color.WHITE));
-                    orbs.add(new BossOrb(cx, cy - 12, -sideDir * 355.0, -40.0,
+                    orbs.add(new BossOrb(cx, cy - 12, -sideDir * 335.0, -40.0,
                         9.0, baseDmg + 3, 0.0, 0.0, 0.0, true, 0,
                         new Color(255, 45, 78), Color.WHITE));
                 }
@@ -327,7 +329,7 @@ public class BiomeBossSystem {
                     // Barrido rasante horizontal
                     double[] heights = {cy + 14, cy - 8};
                     for (double hy : heights) {
-                        orbs.add(new BossOrb(cx, hy, dir * 320.0, 0.0,
+                        orbs.add(new BossOrb(cx, hy, dir * 310.0, 0.0,
                             8.5, baseDmg, 0.0, 0.0, 0.0, false, 0,
                             new Color(255, 68, 22), new Color(255, 240, 150)));
                     }
@@ -341,7 +343,7 @@ public class BiomeBossSystem {
                     double offset = (attackCounter * 0.27);
                     for (int i = 0; i < radial; i++) {
                         double a = offset + i * (Math.PI * 2.0 / radial);
-                        orbs.add(new BossOrb(cx, cy, Math.cos(a) * 245.0, Math.sin(a) * 245.0,
+                        orbs.add(new BossOrb(cx, cy, Math.cos(a) * 240.0, Math.sin(a) * 240.0,
                             7.5, baseDmg, 0.0, 0.0, 0.0, true, 0,
                             variant.primaryColor, Color.WHITE));
                     }
@@ -350,7 +352,7 @@ public class BiomeBossSystem {
                 double halfSpread = (shards - 1) * 0.11;
                 for (int i = 0; i < shards; i++) {
                     double a = aim - halfSpread + i * 0.22;
-                    double spd = (phase == 2) ? 355.0 : 305.0;
+                    double spd = (phase == 2) ? 335.0 : 300.0;
                     orbs.add(new BossOrb(cx, cy, Math.cos(a) * spd, Math.sin(a) * spd,
                         7.0, baseDmg, 0.0, 0.0, 0.0, true, 0,
                         new Color(110, 232, 255), Color.WHITE));
@@ -360,7 +362,7 @@ public class BiomeBossSystem {
             case ASTRAL_ARCHON: {
                 int count = (phase == 2) ? 8 : 6;
                 double baseSpin = attackCounter * 0.45;
-                double speed = (phase == 2) ? 238.0 : 210.0;
+                double speed = (phase == 2) ? 235.0 : 208.0;
                 for (int i = 0; i < count; i++) {
                     double a = baseSpin + i * (Math.PI * 2.0 / count);
                     orbs.add(new BossOrb(cx, cy, Math.cos(a) * speed, Math.sin(a) * speed,
@@ -371,7 +373,7 @@ public class BiomeBossSystem {
                     // Dos lanzas cósmicas dirigidas al jugador
                     for (int s = -1; s <= 1; s += 2) {
                         double a = aim + s * 0.10;
-                        orbs.add(new BossOrb(cx, cy, Math.cos(a) * 340.0, Math.sin(a) * 340.0,
+                        orbs.add(new BossOrb(cx, cy, Math.cos(a) * 325.0, Math.sin(a) * 325.0,
                             8.5, baseDmg + 3, 0.0, 0.0, 0.0, true, 0,
                             variant.secondaryColor, Color.WHITE));
                     }
@@ -381,7 +383,7 @@ public class BiomeBossSystem {
         }
     }
 
-    private void performAstralTeleport(Player player, LevelManager level, BurstCallback onBurst) {
+    private void performAstralTeleport(Player player, LevelManager level, BurstCallback onBurst, Random rand) {
         double oldCx = activeBoss.x + activeBoss.w / 2.0;
         double oldCy = activeBoss.y + activeBoss.h / 2.0;
         double playerCx = player.px + player.pw / 2.0;
@@ -391,11 +393,13 @@ public class BiomeBossSystem {
         boolean found = false;
 
         for (int attempt = 0; attempt < 20; attempt++) {
-            double candX = 120 + Math.random() * (WIDTH - 240 - activeBoss.w);
-            double candY = 140 + Math.random() * (HEIGHT - 250 - activeBoss.h);
+            double candX = 120 + rand.nextDouble() * (WIDTH - 240 - activeBoss.w);
+            double candY = 140 + rand.nextDouble() * (HEIGHT - 250 - activeBoss.h);
             if (Math.hypot((candX + activeBoss.w / 2.0) - playerCx, candY - player.py) < 185) continue;
             if (!level.isSolidTile(candX + activeBoss.w / 2.0, candY + activeBoss.h / 2.0)
                     && !level.isSolidTile(candX, candY)
+                    && !level.isSolidTile(candX + activeBoss.w, candY)
+                    && !level.isSolidTile(candX, candY + activeBoss.h)
                     && !level.isSolidTile(candX + activeBoss.w, candY + activeBoss.h)) {
                 targetX = candX;
                 targetY = candY;
@@ -447,7 +451,7 @@ public class BiomeBossSystem {
                     o.bouncesLeft--;
                     boolean hitY = level.isSolidTile(o.x, nextY);
                     if (hitY) {
-                        o.vy = -Math.abs(o.vy) * 0.72;
+                        o.vy = -o.vy * 0.72;
                     } else {
                         o.vx = -o.vx * 0.85;
                     }
@@ -622,10 +626,12 @@ public class BiomeBossSystem {
         int bx = (WIDTH - barW) / 2;
         int by = 52;
         double ratio = Math.max(0.0, Math.min(1.0, activeBoss.hp / Math.max(1.0, activeBoss.maxHp)));
+        int loop = (floorNum - 1) / 12;
 
-        // Nombre del jefe y bioma
+        // Nombre del jefe, bioma y ciclo
         g.setFont(new Font("Monospaced", Font.BOLD, 13));
         String title = variant.bossName + " — " + variant.biomeName
+            + (loop > 0 ? "  [C" + (loop + 1) + "]" : "")
             + (phase == 2 ? "  [FASE 2]" : "");
         FontMetrics fm = g.getFontMetrics();
         int tx = (WIDTH - fm.stringWidth(title)) / 2;

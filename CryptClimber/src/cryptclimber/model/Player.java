@@ -1,5 +1,9 @@
 package cryptclimber.model;
 
+import static cryptclimber.config.GameConfig.MAX_CRIT_MULT;
+import static cryptclimber.config.GameConfig.MAX_EXTRA_PROJECTILES;
+import static cryptclimber.config.GameConfig.MAX_WEAPON_DMG_BONUS;
+import static cryptclimber.config.GameConfig.MAX_WEAPON_LEVEL;
 import static cryptclimber.config.GameConfig.MIN_ATTACK_INTERVAL;
 import cryptclimber.config.GameConfig.Rarity;
 import cryptclimber.config.GameConfig.WeaponType;
@@ -41,6 +45,8 @@ public class Player {
     // Arma y pasivas
     public int weaponLevel = 1;
     public int weaponForgeCount = 0;
+    public double baseWeaponDamage = 24;
+    public double weaponDamageBonus = 0.0;
     public double weaponDamage = 24;
     public double swordRange = 64;
     public double boltSpeed = 560;
@@ -55,7 +61,7 @@ public class Player {
     public int vampInterval = 6;
     public int vampCounter = 0;
     public double critChance = 0.15;
-    public double critMult = 1.8;
+    public double critMult = 1.80;
 
     public final List<Relic.Badge> activeRelics = new ArrayList<>();
 
@@ -78,14 +84,16 @@ public class Player {
 
         weaponLevel = 1;
         weaponForgeCount = 0;
-        weaponDamage = save.getBaseDamage(save.selectedWeapon);
+        baseWeaponDamage = save.getBaseDamage(save.selectedWeapon);
+        weaponDamageBonus = 0.0;
+        recalculateWeaponDamage();
         attackInterval = save.getBaseAttackInterval(save.selectedWeapon);
         swordRange = 64 + save.lvlRange * 10;
         boltSpeed = 560;
-        boltPierce = save.lvlRange / 2;
+        boltPierce = Math.min(6, save.lvlRange / 2);
         extraProjectiles = 0;
         critChance = Math.min(0.85, 0.15 + save.lvlCrit * 0.05);
-        critMult = 1.8;
+        critMult = 1.80;
         playerSpeed = 290 + save.lvlSpeed * 25;
 
         runGold = 0;
@@ -115,6 +123,42 @@ public class Player {
         activeRelics.clear();
     }
 
+    public double getWeaponLevelScale() {
+        return 1.0 + Math.max(0, weaponLevel - 1) * 0.10;
+    }
+
+    public void setBaseWeaponDamage(double baseDmg) {
+        this.baseWeaponDamage = Math.max(1.0, baseDmg);
+        recalculateWeaponDamage();
+    }
+
+    public void addFlatWeaponDamage(double flat) {
+        this.baseWeaponDamage = Math.max(1.0, this.baseWeaponDamage + flat);
+        recalculateWeaponDamage();
+    }
+
+    public void addWeaponDamageBonus(double bonus) {
+        this.weaponDamageBonus = Math.max(-0.50, Math.min(MAX_WEAPON_DMG_BONUS, this.weaponDamageBonus + bonus));
+        recalculateWeaponDamage();
+    }
+
+    public void recalculateWeaponDamage() {
+        double mult = Math.max(0.50, 1.0 + weaponDamageBonus);
+        this.weaponDamage = Math.max(1.0, baseWeaponDamage * getWeaponLevelScale() * mult);
+    }
+
+    public void addCritMult(double delta) {
+        this.critMult = Math.max(1.0, Math.min(MAX_CRIT_MULT, this.critMult + delta));
+    }
+
+    public void addExtraProjectiles(int delta) {
+        this.extraProjectiles = Math.max(0, Math.min(MAX_EXTRA_PROJECTILES, this.extraProjectiles + delta));
+    }
+
+    public boolean isMaxWeaponLevel() {
+        return weaponLevel >= MAX_WEAPON_LEVEL;
+    }
+
     public Rarity getWeaponRarity() {
         if (weaponLevel <= 1) return Rarity.COMMON;
         if (weaponLevel <= 3) return Rarity.UNCOMMON;
@@ -136,7 +180,7 @@ public class Player {
     }
 
     public int getForgeCost() {
-        return 30 + weaponForgeCount * 20;
+        return 45 + weaponForgeCount * 35;
     }
 
     public UpgradeSummary upgradeWeaponLevel(WeaponType weapon, int levels) {
@@ -145,46 +189,54 @@ public class Player {
         boolean gainedProj = false;
         boolean gainedCrit = false;
         boolean gainedCritMult = false;
+        boolean hitMax = false;
 
         for (int i = 0; i < levels; i++) {
+            if (weaponLevel >= MAX_WEAPON_LEVEL) {
+                hitMax = true;
+                break;
+            }
             weaponLevel++;
             if (weapon == WeaponType.SWORD) {
-                weaponDamage *= 1.18;
-                swordRange += 8;
-                attackInterval = Math.max(MIN_ATTACK_INTERVAL, attackInterval * 0.94);
+                swordRange = Math.min(200, swordRange + 6);
+                attackInterval = Math.max(MIN_ATTACK_INTERVAL, attackInterval * 0.96);
                 if (weaponLevel >= 3 && weaponLevel % 2 == 1) {
-                    critChance = Math.min(0.90, critChance + 0.04);
+                    critChance = Math.min(0.85, critChance + 0.03);
                     gainedCrit = true;
                 }
-                if (weaponLevel == 5 || weaponLevel == 8) {
-                    critMult += 0.20;
-                    gainedCritMult = true;
+                if (weaponLevel == 5 || weaponLevel == 9) {
+                    double prev = critMult;
+                    addCritMult(0.15);
+                    if (critMult > prev) gainedCritMult = true;
                 }
             } else {
-                weaponDamage *= 1.20;
-                boltSpeed = Math.min(900, boltSpeed + 35);
-                attackInterval = Math.max(MIN_ATTACK_INTERVAL, attackInterval * 0.93);
-                if (weaponLevel >= 3 && weaponLevel % 2 == 1) {
+                boltSpeed = Math.min(860, boltSpeed + 28);
+                attackInterval = Math.max(MIN_ATTACK_INTERVAL, attackInterval * 0.95);
+                if (weaponLevel >= 3 && weaponLevel % 2 == 1 && boltPierce < 6) {
                     boltPierce++;
                     gainedPierce = true;
                 }
-                if (weaponLevel == 4 || weaponLevel == 7 || weaponLevel == 10) {
-                    extraProjectiles++;
-                    gainedProj = true;
+                if (weaponLevel == 4 || weaponLevel == 8 || weaponLevel == 12) {
+                    int prev = extraProjectiles;
+                    addExtraProjectiles(1);
+                    if (extraProjectiles > prev) gainedProj = true;
                 }
             }
         }
 
+        recalculateWeaponDamage();
+
         StringBuilder sb = new StringBuilder();
         if (weapon == WeaponType.SWORD) {
             sb.append(String.format("Daño %.0f • Radio %.0f", weaponDamage, swordRange));
-            if (gainedCrit) sb.append(" • +4% crit");
-            if (gainedCritMult) sb.append(" • +0.2x crit");
+            if (gainedCrit) sb.append(" • +3% crit");
+            if (gainedCritMult) sb.append(" • +0.15x crit");
         } else {
             sb.append(String.format("Daño %.0f • Vel. %.0f", weaponDamage, boltSpeed));
             if (gainedPierce) sb.append(" • +1 perf.");
             if (gainedProj) sb.append(" • +1 proy.");
         }
+        if (hitMax || isMaxWeaponLevel()) sb.append(" • MÁX");
 
         return new UpgradeSummary(before, getWeaponRarity(), sb.toString());
     }

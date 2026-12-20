@@ -202,9 +202,11 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
                 floor, true, player, save, rand, altarChoiceGen, null
             );
             Relic best = null;
-            for (Relic r : pool) {
-                if (r != null && (best == null || r.rarity.ordinal() > best.rarity.ordinal())) {
-                    best = r;
+            if (pool != null) {
+                for (Relic r : pool) {
+                    if (r != null && (best == null || r.rarity.ordinal() > best.rarity.ordinal())) {
+                        best = r;
+                    }
                 }
             }
             if (best != null) {
@@ -268,7 +270,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
                     f.setLocationRelativeTo(null);
                 }
                 f.setExtendedState(
-                    (prevExtendedState & Frame.MAXIMIZED_BOTH) != 0 ? JFrame.MAXIMIZED_BOTH : Frame.NORMAL
+                    (prevExtendedState & Frame.MAXIMIZED_BOTH) != 0 ? Frame.MAXIMIZED_BOTH : Frame.NORMAL
                 );
                 f.setVisible(true);
                 isFullscreen = false;
@@ -443,10 +445,14 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
         hitStopTimer = 0;
         shakeTimer = 0;
+        shakePower = 0;
+        shrineWasBoss = false;
+        shrineChoices.clear();
         shrineFeedback = "";
         shrineFeedbackTimer = 0;
         pendingFloorNotice = "";
         texts.clear();
+        lastFrameNs = System.nanoTime();
 
         playSfx("select");
         generateFloor(floor);
@@ -474,6 +480,10 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
         player.attackCooldown = Math.min(0.3, player.attackInterval);
         player.attackTimer = 0;
+        player.dashTimer = 0;
+        player.jumpBuffer = 0;
+        player.dropThroughTimer = 0;
+        player.onGround = false;
 
         int effectiveFloor = gameModes.getEffectiveFloorNumber(floorNum);
         Random floorRand = gameModes.createFloorRandom(floorNum);
@@ -573,6 +583,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     }
 
     private void applyAltarAction(AltarControlSystem.AltarAction act) {
+        if (act == null) return;
         if (act.goldSpent > 0) player.runGold -= act.goldSpent;
         if (act.newChoices != null) shrineChoices = act.newChoices;
         if (act.type == AltarControlSystem.ActionType.REROLL) playSfx("select");
@@ -581,7 +592,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     private void onSystemEnemyHit(Enemy target, double damage, Color color,
                                   double knockX, double knockY, boolean applyBurn) {
-        if (target == null) return;
+        if (target == null || target.hp <= 0) return;
         damageEnemy(target, damage, color);
         target.vx = knockX;
         target.vy = knockY;
@@ -657,7 +668,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
                         double beamDmg = player.weaponDamage * 2.4 * (i == 0 ? 1.25 : 0.85);
                         List<ExtraEnemySystem.ExtraEnemy> snap = new ArrayList<>(extraEnemies.getEnemies());
                         for (ExtraEnemySystem.ExtraEnemy ee : snap) {
-                            if (ee.lethalPrimed) continue;
+                            if (ee.lethalPrimed || !extraEnemies.getEnemies().contains(ee)) continue;
                             if (distancePointToSegment(ee.centerX(), ee.centerY(), cx, cy, ex, ey)
                                     <= width + Math.max(ee.w, ee.h) * 0.42) {
                                 extraEnemies.damage(ee, beamDmg, cx, cy, Math.cos(ang) * 260, -150,
@@ -702,7 +713,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         boolean uiOverlayOpen = settingsOverlay.isOpen() || buildViewer.isOpen()
             || runHistory.isOpen() || appearanceEditor.isOpen();
         if (state == State.PLAYING && !uiOverlayOpen) {
-            if (hitStopTimer > 0) hitStopTimer -= dt;
+            if (hitStopTimer > 0) hitStopTimer = Math.max(0, hitStopTimer - dt);
             else updateGame(dt);
         } else if (state != State.PAUSED) {
             animTime += dt;
@@ -755,7 +766,13 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         double enemyDt = dt * ultimate.getEnemyTimeScale();
 
         if (floorBannerTimer > 0) floorBannerTimer -= dt;
-        if (shakeTimer > 0) shakeTimer -= dt;
+        if (shakeTimer > 0) {
+            shakeTimer -= dt;
+            if (shakeTimer <= 0) {
+                shakeTimer = 0;
+                shakePower = 0;
+            }
+        }
         if (player.invulnTimer > 0) player.invulnTimer -= dt;
         if (player.dashCooldown > 0) player.dashCooldown -= dt;
         if (player.attackCooldown > 0) player.attackCooldown -= dt;
@@ -785,14 +802,16 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             synergies.onDashActiveTick(player, enemies, this::onSystemEnemyHit);
             if (player.lightningDash) {
                 for (Enemy en : enemies) {
-                    if (en.dashHitCd <= 0 && intersects(player.px, player.py, player.pw, player.ph, en.x, en.y, en.w, en.h)) {
+                    if (en.hp <= 0 || en.dashHitCd > 0) continue;
+                    if (intersects(player.px, player.py, player.pw, player.ph, en.x, en.y, en.w, en.h)) {
                         damageEnemy(en, player.weaponDamage * player.lightningDashMult, new Color(70, 240, 255));
                         en.dashHitCd = 0.25;
                     }
                 }
                 List<ExtraEnemySystem.ExtraEnemy> snap = new ArrayList<>(extraEnemies.getEnemies());
                 for (ExtraEnemySystem.ExtraEnemy ee : snap) {
-                    if (ee.lethalPrimed || extraDashHitCooldowns.containsKey(ee)) continue;
+                    if (ee.lethalPrimed || !extraEnemies.getEnemies().contains(ee)
+                            || extraDashHitCooldowns.containsKey(ee)) continue;
                     if (intersects(player.px, player.py, player.pw, player.ph, ee.x, ee.y, ee.w, ee.h)) {
                         extraEnemies.damage(ee, player.weaponDamage * player.lightningDashMult,
                             player.px + player.pw / 2.0, player.py + player.ph / 2.0,
@@ -812,13 +831,15 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         if (player.jumpBuffer > 0) {
             if (player.coyoteTimer > 0) {
                 player.vy = -565;
+                player.dashTimer = 0;
                 player.coyoteTimer = 0;
                 player.jumpBuffer = 0;
-                player.jumpsLeft = player.maxJumps - 1;
+                player.jumpsLeft = Math.max(0, player.maxJumps - 1);
                 playSfx("jump");
                 spawnParticles(player.px + player.pw / 2.0, player.py + player.ph, new Color(210, 215, 230), 6);
             } else if (player.jumpsLeft > 0) {
                 player.vy = -525;
+                player.dashTimer = 0;
                 player.jumpsLeft--;
                 player.jumpBuffer = 0;
                 playSfx("double");
@@ -843,7 +864,14 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             }
         }
 
-        boolean anyEnemyAlive = !enemies.isEmpty() || !extraEnemies.isClear();
+        boolean anyLivingRegular = false;
+        for (Enemy en : enemies) {
+            if (en.hp > 0) {
+                anyLivingRegular = true;
+                break;
+            }
+        }
+        boolean anyEnemyAlive = anyLivingRegular || !extraEnemies.isClear();
         if (player.attackCooldown <= 0 && anyEnemyAlive) {
             WeaponSystem.WeaponKind wk = weaponSystem.getSelected();
             if (wk == WeaponSystem.WeaponKind.SWORD) {
@@ -927,7 +955,8 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         double hitCd = Math.max(0.22, player.attackInterval * 0.85);
         List<ExtraEnemySystem.ExtraEnemy> snap = new ArrayList<>(extraEnemies.getEnemies());
         for (ExtraEnemySystem.ExtraEnemy ee : snap) {
-            if (ee.lethalPrimed || extraOrbHitCooldowns.containsKey(ee)) continue;
+            if (ee.lethalPrimed || !extraEnemies.getEnemies().contains(ee)
+                    || extraOrbHitCooldowns.containsKey(ee)) continue;
             double d = Math.hypot(ee.centerX() - cx, ee.centerY() - cy);
             if (Math.abs(d - orbitR) <= Math.max(ee.w, ee.h) * 0.55 + 16) {
                 extraOrbHitCooldowns.put(ee, hitCd);
@@ -944,31 +973,43 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         Enemy regularTarget = findNearestEnemy();
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
-        double[] targetPos = findNearestTargetPos();
-        if (targetPos == null) return;
 
-        double baseAngle = Math.atan2(targetPos[1] - cy, targetPos[0] - cx);
-        double spearLen = weaponSystem.getSpearLength(player, save);
-        double halfWidth = 14 + Math.min(10, (player.weaponLevel - 1) * 1.5);
-        int thrustCount = 1 + Math.min(2, player.extraProjectiles);
+        double regDist = (regularTarget != null)
+            ? Math.hypot((regularTarget.x + regularTarget.w / 2.0) - cx,
+                         (regularTarget.y + regularTarget.h / 2.0) - cy)
+            : Double.MAX_VALUE;
+        ExtraEnemySystem.ExtraEnemy nearestExtra = extraEnemies.findNearest(cx, cy, regDist);
 
-        if (regularTarget != null) {
-            weaponSystem.tryCustomAttack(player, save, enemies, regularTarget, this::onSystemEnemyHit);
+        double baseAngle;
+        boolean callCustomAttack = (regularTarget != null && nearestExtra == null);
+        if (callCustomAttack) {
             double rcx = regularTarget.x + regularTarget.w / 2.0;
             double rcy = regularTarget.y + regularTarget.h / 2.0;
             baseAngle = Math.atan2(rcy - cy, rcx - cx);
-        } else {
+            weaponSystem.tryCustomAttack(player, save, enemies, regularTarget, this::onSystemEnemyHit);
+        } else if (nearestExtra != null) {
+            baseAngle = Math.atan2(nearestExtra.centerY() - cy, nearestExtra.centerX() - cx);
             player.facingRight = Math.cos(baseAngle) >= 0;
             player.attackTimer = 0.20;
             player.attackCooldown = player.attackInterval;
             spawnParticles(cx + Math.cos(baseAngle) * 56, cy + Math.sin(baseAngle) * 56,
                 player.fireBlade ? new Color(255, 138, 42) : weaponSystem.getSelected().accent, 6);
+        } else {
+            return;
         }
+
+        double spearLen = weaponSystem.getSpearLength(player, save);
+        double halfWidth = 14 + Math.min(10, (player.weaponLevel - 1) * 1.5);
+        int thrustCount = 1 + Math.min(2, player.extraProjectiles);
         playSfx("sword");
 
-        // Impactos de la lanza contra enemigos extra en línea recta
+        // Impactos de la lanza contra enemigos extra, enemigos normales (si apunta a extra), cofres y props
         Set<ExtraEnemySystem.ExtraEnemy> hitExtras = Collections.newSetFromMap(new IdentityHashMap<>());
+        Set<Enemy> hitRegulars = Collections.newSetFromMap(new IdentityHashMap<>());
         List<ExtraEnemySystem.ExtraEnemy> snap = new ArrayList<>(extraEnemies.getEnemies());
+        boolean landedFallbackHit = false;
+        Color tierCol = player.weaponLevel >= 2 ? player.getWeaponRarity().color : Color.WHITE;
+
         for (int i = 0; i < thrustCount; i++) {
             double spread = (i == 0) ? 0.0 : ((i == 1) ? 0.16 : -0.16);
             double ang = baseAngle + spread;
@@ -976,8 +1017,36 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             double len = (i == 0) ? spearLen : spearLen * 0.85;
             double ex = cx + Math.cos(ang) * len;
             double ey = cy + Math.sin(ang) * len;
+
+            for (double dist = 16.0; dist <= len; dist += 24.0) {
+                double sx = cx + Math.cos(ang) * dist;
+                double sy = cy + Math.sin(ang) * dist;
+                dynamicWorld.hitPropsByPoint(sx, sy, halfWidth, texts, this::spawnPropLoot);
+            }
+            dynamicWorld.hitPropsByPoint(ex, ey, halfWidth, texts, this::spawnPropLoot);
+
+            if (!callCustomAttack) {
+                for (Enemy en : enemies) {
+                    if (en.hp <= 0 || hitRegulars.contains(en)) continue;
+                    if (distancePointToSegment(en.x + en.w / 2.0, en.y + en.h / 2.0, cx, cy, ex, ey)
+                            <= halfWidth + Math.max(en.w, en.h) * 0.44) {
+                        hitRegulars.add(en);
+                        damageEnemy(en, player.weaponDamage * dmgMult, tierCol);
+                        en.vx = Math.cos(ang) * (en.type == 3 ? 95 : 210);
+                        en.vy = -120;
+                        if (player.fireBlade) en.burnTimer = 2.5;
+                        landedFallbackHit = true;
+                    }
+                }
+                for (Chest ch : chests) {
+                    if (!ch.opened && distancePointToSegment(ch.x + 18, ch.y + 15, cx, cy, ex, ey) <= halfWidth + 20) {
+                        openChest(ch);
+                    }
+                }
+            }
+
             for (ExtraEnemySystem.ExtraEnemy ee : snap) {
-                if (ee.lethalPrimed || hitExtras.contains(ee)) continue;
+                if (ee.lethalPrimed || !extraEnemies.getEnemies().contains(ee) || hitExtras.contains(ee)) continue;
                 if (distancePointToSegment(ee.centerX(), ee.centerY(), cx, cy, ex, ey)
                         <= halfWidth + Math.max(ee.w, ee.h) * 0.44) {
                     hitExtras.add(ee);
@@ -985,28 +1054,33 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
                         Math.cos(ang) * 210, -120, player.fireBlade, player.burnDamage, false,
                         texts, this::handleExtraEnemyKill, this::spawnParticles, rand);
                     ultimate.onEnemyHit(false);
+                    landedFallbackHit = true;
                 }
             }
+        }
+        if (landedFallbackHit) {
+            triggerShake(0.08, 3.0);
         }
     }
 
     private void updateProjectiles(double dt) {
-        int n = playerProjectiles.size();
-        double[] prevVx = null, prevVy = null;
-        if (synergies.getRicochetBounces() > 0 && n > 0) {
-            prevVx = new double[n];
-            prevVy = new double[n];
-            for (int i = 0; i < n; i++) {
-                PlayerProjectile pp = playerProjectiles.get(i);
-                prevVx[i] = pp.vx;
-                prevVy[i] = pp.vy;
+        Map<PlayerProjectile, double[]> prevVel = null;
+        if (synergies.getRicochetBounces() > 0 && !playerProjectiles.isEmpty()) {
+            prevVel = new IdentityHashMap<>();
+            for (PlayerProjectile pp : playerProjectiles) {
+                prevVel.put(pp, new double[]{pp.vx, pp.vy});
             }
         }
         synergies.applyProjectileRicochet(playerProjectiles, level, dt);
-        if (prevVx != null) {
-            for (int i = 0; i < n; i++) {
-                PlayerProjectile pp = playerProjectiles.get(i);
-                if (pp.vx != prevVx[i] || pp.vy != prevVy[i]) {
+        if (!projExtraHits.isEmpty()) {
+            Set<PlayerProjectile> alive = Collections.newSetFromMap(new IdentityHashMap<>());
+            alive.addAll(playerProjectiles);
+            projExtraHits.keySet().removeIf(pp -> !alive.contains(pp));
+        }
+        if (prevVel != null) {
+            for (PlayerProjectile pp : playerProjectiles) {
+                double[] old = prevVel.get(pp);
+                if (old != null && (pp.vx != old[0] || pp.vy != old[1])) {
                     projExtraHits.remove(pp);
                 }
             }
@@ -1035,6 +1109,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
             boolean removed = false;
             for (Enemy en : enemies) {
+                if (en.hp <= 0) continue;
                 if (!p.hitEnemies.contains(en)
                         && intersects(p.x - p.radius, p.y - p.radius, p.radius * 2, p.radius * 2, en.x, en.y, en.w, en.h)) {
                     p.hitEnemies.add(en);
@@ -1196,11 +1271,40 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             Coin c = cit.next();
             double dist = Math.hypot((player.px + player.pw / 2.0) - c.x, (player.py + player.ph / 2.0) - c.y);
             if (!level.portalOpen) {
+                double prevX = c.x;
+                double prevBottom = c.y + 8;
                 c.vy = Math.min(500, c.vy + 900 * dt);
                 c.x += c.vx * dt;
+                if (c.x < TILE + 6) {
+                    c.x = TILE + 6;
+                    c.vx = Math.abs(c.vx) * 0.5;
+                } else if (c.x > GameConfig.WIDTH - TILE - 6) {
+                    c.x = GameConfig.WIDTH - TILE - 6;
+                    c.vx = -Math.abs(c.vx) * 0.5;
+                } else if (level.isSolidTile(c.x, c.y)) {
+                    c.x = prevX;
+                    c.vx *= -0.5;
+                }
+
                 c.y += c.vy * dt;
-                if (level.isSolidOrPlatform(c.x, c.y + 8) && c.vy > 0) {
-                    c.vy *= -0.35;
+                if (c.vy > 0) {
+                    int row = (int) ((c.y + 8) / TILE);
+                    int col = (int) (c.x / TILE);
+                    boolean hitSolid = level.isSolidCell(col, row);
+                    boolean hitPlat = level.isPlatformCell(col, row) && prevBottom <= row * TILE + 8;
+                    if (hitSolid || hitPlat) {
+                        c.y = row * TILE - 8;
+                        c.vy = (Math.abs(c.vy) > 45) ? -c.vy * 0.35 : 0;
+                        c.vx *= 0.6;
+                    }
+                } else if (c.vy < 0 && level.isSolidTile(c.x, c.y - 8)) {
+                    int row = (int) ((c.y - 8) / TILE);
+                    c.y = Math.max(TILE + 8, (row + 1) * TILE + 8);
+                    c.vy = 0;
+                }
+                if (c.y > GameConfig.HEIGHT - TILE - 8) {
+                    c.y = GameConfig.HEIGHT - TILE - 8;
+                    c.vy = 0;
                     c.vx *= 0.6;
                 }
             }
@@ -1228,11 +1332,40 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             Potion pot = potIt.next();
             double dist = Math.hypot((player.px + player.pw / 2.0) - pot.x, (player.py + player.ph / 2.0) - pot.y);
             if (!level.portalOpen) {
+                double prevX = pot.x;
+                double prevBottom = pot.y + 9;
                 pot.vy = Math.min(500, pot.vy + 900 * dt);
                 pot.x += pot.vx * dt;
+                if (pot.x < TILE + 6) {
+                    pot.x = TILE + 6;
+                    pot.vx = Math.abs(pot.vx) * 0.5;
+                } else if (pot.x > GameConfig.WIDTH - TILE - 6) {
+                    pot.x = GameConfig.WIDTH - TILE - 6;
+                    pot.vx = -Math.abs(pot.vx) * 0.5;
+                } else if (level.isSolidTile(pot.x, pot.y)) {
+                    pot.x = prevX;
+                    pot.vx *= -0.5;
+                }
+
                 pot.y += pot.vy * dt;
-                if (level.isSolidOrPlatform(pot.x, pot.y + 9) && pot.vy > 0) {
-                    pot.vy *= -0.25;
+                if (pot.vy > 0) {
+                    int row = (int) ((pot.y + 9) / TILE);
+                    int col = (int) (pot.x / TILE);
+                    boolean hitSolid = level.isSolidCell(col, row);
+                    boolean hitPlat = level.isPlatformCell(col, row) && prevBottom <= row * TILE + 8;
+                    if (hitSolid || hitPlat) {
+                        pot.y = row * TILE - 9;
+                        pot.vy = (Math.abs(pot.vy) > 45) ? -pot.vy * 0.25 : 0;
+                        pot.vx *= 0.5;
+                    }
+                } else if (pot.vy < 0 && level.isSolidTile(pot.x, pot.y - 9)) {
+                    int row = (int) ((pot.y - 9) / TILE);
+                    pot.y = Math.max(TILE + 9, (row + 1) * TILE + 9);
+                    pot.vy = 0;
+                }
+                if (pot.y > GameConfig.HEIGHT - TILE - 9) {
+                    pot.y = GameConfig.HEIGHT - TILE - 9;
+                    pot.vy = 0;
                     pot.vx *= 0.5;
                 }
             }
@@ -1255,17 +1388,23 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     private void movePlayerWithCollisions(double dt) {
         player.px += player.vx * dt;
+        int rTop = (int) ((player.py + 4) / TILE);
+        int rBot = Math.max(rTop, (int) ((player.py + player.ph - 4) / TILE));
         if (player.vx > 0) {
             int col = (int) ((player.px + player.pw) / TILE);
-            if (level.isSolidCell(col, (int) ((player.py + 4) / TILE))
-                    || level.isSolidCell(col, (int) ((player.py + player.ph - 4) / TILE))) {
-                player.px = col * TILE - player.pw - 0.01;
+            for (int r = rTop; r <= rBot; r++) {
+                if (level.isSolidCell(col, r)) {
+                    player.px = col * TILE - player.pw - 0.01;
+                    break;
+                }
             }
         } else if (player.vx < 0) {
             int col = (int) (player.px / TILE);
-            if (level.isSolidCell(col, (int) ((player.py + 4) / TILE))
-                    || level.isSolidCell(col, (int) ((player.py + player.ph - 4) / TILE))) {
-                player.px = (col + 1) * TILE + 0.01;
+            for (int r = rTop; r <= rBot; r++) {
+                if (level.isSolidCell(col, r)) {
+                    player.px = (col + 1) * TILE + 0.01;
+                    break;
+                }
             }
         }
 
@@ -1273,14 +1412,17 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         player.py += player.vy * dt;
         player.onGround = false;
 
+        int cLeft = (int) ((player.px + 4) / TILE);
+        int cRight = Math.max(cLeft, (int) ((player.px + player.pw - 4) / TILE));
         if (player.vy > 0) {
             int row = (int) ((player.py + player.ph) / TILE);
-            int cLeft = (int) ((player.px + 4) / TILE);
-            int cRight = (int) ((player.px + player.pw - 4) / TILE);
-            boolean hitSolid = level.isSolidCell(cLeft, row) || level.isSolidCell(cRight, row);
-            boolean hitPlat = (player.dropThroughTimer <= 0)
-                && (level.isPlatformCell(cLeft, row) || level.isPlatformCell(cRight, row))
-                && prevBottom <= row * TILE + 6;
+            boolean hitSolid = false;
+            boolean hitPlat = false;
+            for (int c = cLeft; c <= cRight; c++) {
+                if (level.isSolidCell(c, row)) hitSolid = true;
+                if (level.isPlatformCell(c, row)) hitPlat = true;
+            }
+            hitPlat = hitPlat && (player.dropThroughTimer <= 0) && prevBottom <= row * TILE + 6;
             if (hitSolid || hitPlat) {
                 player.py = row * TILE - player.ph;
                 player.vy = 0;
@@ -1290,9 +1432,14 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             }
         } else if (player.vy < 0) {
             int row = (int) (player.py / TILE);
-            int cLeft = (int) ((player.px + 4) / TILE);
-            int cRight = (int) ((player.px + player.pw - 4) / TILE);
-            if (level.isSolidCell(cLeft, row) || level.isSolidCell(cRight, row)) {
+            boolean hitCeil = false;
+            for (int c = cLeft; c <= cRight; c++) {
+                if (level.isSolidCell(c, row)) {
+                    hitCeil = true;
+                    break;
+                }
+            }
+            if (hitCeil) {
                 player.py = (row + 1) * TILE + 0.01;
                 player.vy = 0;
             }
@@ -1302,14 +1449,28 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         if (pr.bounced) {
             player.py = pr.newY;
             player.vy = pr.bounceVy;
+            player.dashTimer = 0;
             player.onGround = false;
             player.coyoteTimer = 0;
-            player.jumpsLeft = player.maxJumps - 1;
+            player.jumpsLeft = Math.max(0, player.maxJumps - 1);
             playSfx("double");
             spawnParticles(player.px + player.pw / 2.0, player.py + player.ph, new Color(115, 255, 196), 10);
         } else if (pr.landed && player.dropThroughTimer <= 0) {
             player.py = pr.newY;
-            player.px = Math.max(TILE, Math.min(GameConfig.WIDTH - TILE - player.pw, player.px + pr.carryDx));
+            if (pr.carryDx != 0) {
+                double carriedX = Math.max(TILE, Math.min(GameConfig.WIDTH - TILE - player.pw, player.px + pr.carryDx));
+                int colCheck = (int) ((pr.carryDx > 0 ? carriedX + player.pw : carriedX) / TILE);
+                int crTop = (int) ((player.py + 4) / TILE);
+                int crBot = Math.max(crTop, (int) ((player.py + player.ph - 4) / TILE));
+                boolean blocked = false;
+                for (int r = crTop; r <= crBot; r++) {
+                    if (level.isSolidCell(colCheck, r)) {
+                        blocked = true;
+                        break;
+                    }
+                }
+                if (!blocked) player.px = carriedX;
+            }
             player.vy = 0;
             player.onGround = true;
             player.coyoteTimer = 0.11;
@@ -1426,22 +1587,75 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         }
 
         en.x += en.vx * dt;
-        if (en.x < TILE) { en.x = TILE; en.vx = -en.vx; }
-        if (en.x + en.w > GameConfig.WIDTH - TILE) { en.x = GameConfig.WIDTH - TILE - en.w; en.vx = -en.vx; }
+        if (en.x < TILE) {
+            en.x = TILE;
+            en.vx = Math.abs(en.vx);
+        } else if (en.x + en.w > GameConfig.WIDTH - TILE) {
+            en.x = GameConfig.WIDTH - TILE - en.w;
+            en.vx = -Math.abs(en.vx);
+        } else if (en.vx != 0) {
+            int rTop = (int) ((en.y + 4) / TILE);
+            int rBot = Math.max(rTop, (int) ((en.y + en.h - 4) / TILE));
+            if (en.vx > 0) {
+                int col = (int) ((en.x + en.w) / TILE);
+                for (int r = rTop; r <= rBot; r++) {
+                    if (level.isSolidCell(col, r)) {
+                        en.x = col * TILE - en.w - 0.01;
+                        en.vx = -en.vx;
+                        break;
+                    }
+                }
+            } else {
+                int col = (int) (en.x / TILE);
+                for (int r = rTop; r <= rBot; r++) {
+                    if (level.isSolidCell(col, r)) {
+                        en.x = (col + 1) * TILE + 0.01;
+                        en.vx = -en.vx;
+                        break;
+                    }
+                }
+            }
+        }
 
         double prevB = en.y + en.h;
         en.y += en.vy * dt;
         en.onGround = false;
+        if (en.y < TILE) {
+            en.y = TILE;
+            if (en.vy < 0) en.vy = 0;
+        }
+        int c1 = (int) ((en.x + 4) / TILE);
+        int c2 = Math.max(c1, (int) ((en.x + en.w - 4) / TILE));
         if (en.vy > 0) {
             int row = (int) ((en.y + en.h) / TILE);
-            int c1 = (int) ((en.x + 4) / TILE);
-            int c2 = (int) ((en.x + en.w - 4) / TILE);
-            boolean hitS = level.isSolidCell(c1, row) || level.isSolidCell(c2, row);
-            boolean hitP = (level.isPlatformCell(c1, row) || level.isPlatformCell(c2, row)) && prevB <= row * TILE + 8;
+            boolean hitS = false;
+            boolean hitP = false;
+            for (int c = c1; c <= c2; c++) {
+                if (level.isSolidCell(c, row)) hitS = true;
+                if (level.isPlatformCell(c, row)) hitP = true;
+            }
+            hitP = hitP && prevB <= row * TILE + 8;
             if (hitS || hitP) {
                 en.y = row * TILE - en.h;
                 en.vy = 0;
                 en.onGround = true;
+            } else if (en.y + en.h > GameConfig.HEIGHT - TILE) {
+                en.y = GameConfig.HEIGHT - TILE - en.h;
+                en.vy = 0;
+                en.onGround = true;
+            }
+        } else if (en.vy < 0) {
+            int row = (int) (en.y / TILE);
+            boolean hitCeil = false;
+            for (int c = c1; c <= c2; c++) {
+                if (level.isSolidCell(c, row)) {
+                    hitCeil = true;
+                    break;
+                }
+            }
+            if (hitCeil) {
+                en.y = (row + 1) * TILE + 0.01;
+                en.vy = 0;
             }
         }
     }
@@ -1452,6 +1666,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         Enemy best = null;
         double minDist = Double.MAX_VALUE;
         for (Enemy en : enemies) {
+            if (en.hp <= 0) continue;
             double d = Math.hypot((en.x + en.w / 2.0) - cx, (en.y + en.h / 2.0) - cy);
             if (d < minDist) {
                 minDist = d;
@@ -1493,6 +1708,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
         boolean landedHit = false;
         for (Enemy en : enemies) {
+            if (en.hp <= 0) continue;
             double closestX = Math.max(en.x, Math.min(cx, en.x + en.w));
             double closestY = Math.max(en.y, Math.min(cy, en.y + en.h));
             if (Math.hypot(cx - closestX, cy - closestY) <= radius) {
@@ -1563,6 +1779,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     }
 
     private void damageEnemy(Enemy en, double baseDmg, Color col) {
+        if (en == null || en.hp <= 0) return;
         boolean crit = rand.nextDouble() < player.critChance;
         double dmg = crit ? baseDmg * player.critMult : baseDmg;
         en.hp -= dmg;
@@ -1593,6 +1810,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         dmg *= gameModes.getEnemyDmgMult() * specialRooms.getPlayerDmgTakenMult();
         player.hp -= dmg;
         player.invulnTimer = 1.05;
+        player.dashTimer = 0;
         if (knockDir != 0) player.vx = knockDir * 240;
         player.vy = -260;
         player.comboCount = 0;
@@ -1647,6 +1865,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
         SpecialRoomSystem.RoomType rt = specialRooms.rollNextRoomType(floor, shrineWasBoss, rand);
         if (rt != SpecialRoomSystem.RoomType.NORMAL_ALTAR) {
+            shrineChoices.clear();
             if (!combinedUnlock.isEmpty()) pendingFloorNotice = combinedUnlock;
             specialRooms.openRoom(rt, floor, player, roomCallbacks, rand);
         } else {
@@ -1656,6 +1875,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
                 shrineFeedbackTimer = 3.0;
             }
             shrineChoices = altarControl.openAltar(floor, shrineWasBoss, player, save, rand, altarChoiceGen);
+            if (shrineChoices == null) shrineChoices = new ArrayList<>();
         }
         state = State.SHRINE;
     }
@@ -1663,6 +1883,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     private void pickRelic(int idx) {
         if (state != State.SHRINE || specialRooms.isOpen() || idx < 0 || idx >= shrineChoices.size()) return;
         Relic r = shrineChoices.get(idx);
+        if (r == null) return;
         r.apply.run();
         player.activeRelics.add(new Relic.Badge(r.name, r.color, r.rarity));
         playSfx(r.isWeaponCard ? "forge" : "upgrade");
@@ -1716,8 +1937,9 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     private void triggerShake(double dur, double power) {
         double scaled = settings.scaleShakePower(power);
         if (scaled <= 0.001) return;
+        if (shakeTimer <= 0) shakePower = scaled;
+        else shakePower = Math.max(shakePower, scaled);
         shakeTimer = Math.max(shakeTimer, dur);
-        shakePower = Math.max(shakePower, scaled);
     }
 
     private boolean intersects(double ax, double ay, double aw, double ah,

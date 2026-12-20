@@ -1,5 +1,6 @@
 package cryptclimber.systems;
 
+import static cryptclimber.config.GameConfig.MAX_WEAPON_DMG_BONUS;
 import static cryptclimber.config.GameConfig.MIN_ATTACK_INTERVAL;
 import cryptclimber.config.GameConfig.Rarity;
 import cryptclimber.core.SaveData;
@@ -31,37 +32,37 @@ public class SynergyRelicSystem {
         EXPLOSIVE_DASH(
             "Dash Explosivo",
             "Aura de Fuego", "Dash Relámpago",
-            "El dash detona un estallido ígneo a tu paso (+45% daño).",
+            "El dash detona un estallido ígneo a tu paso (+30% daño).",
             new Color(255, 132, 48)
         ),
         VAMPIRIC_TEMPEST(
             "Tempestad Vampírica",
             "Colmillo Vampiro", "Fuerza de Acero",
-            "Cura +8 HP extra, baja el intervalo vamp. y +15% daño.",
+            "Cura +6 HP extra, baja el intervalo vamp. y +12% bono daño.",
             new Color(240, 72, 108)
         ),
         ARROW_STORM(
             "Tormenta de Flechas",
             "Recarga Rápida", "Proyectil Rebote",
-            "+1 proyectil extra, +1 rebote y -12% recarga de arma.",
+            "+1 proyectil extra (máx. +4), +1 rebote y -8% recarga.",
             new Color(92, 248, 225)
         ),
         PHOENIX_FORTUNE(
             "Fortuna del Fénix",
             "Toque de Midas", "Imán Ancestral",
-            "+30% valor de oro y +1 HP cada 8 monedas recogidas.",
+            "+20% valor de oro y +1 HP cada 8 monedas recogidas.",
             new Color(255, 214, 64)
         ),
         THORN_BASTION(
             "Bastión de Espinas",
             "Escudo Rúnico", "Espinas de Hierro",
-            "Romper el escudo desata espinas x2 y -25% recarga escudo.",
+            "Romper el escudo desata espinas x1.6 y -20% recarga escudo.",
             new Color(172, 132, 255)
         ),
         AERIAL_OVERDRIVE(
             "Sobrecarga Aérea",
             "Botas Aladas", "Canalizador Arcano",
-            "+1 salto aéreo, +35% carga ULT y +20% potencia ULT.",
+            "+1 salto aéreo, +25% carga ULT y +15% potencia ULT.",
             new Color(115, 225, 255)
         );
 
@@ -99,10 +100,14 @@ public class SynergyRelicSystem {
         "aegis", "ricochet", "magnet", "conduit", "thorns", "zephyr"
     };
 
+    private static final double MAX_ULT_CHARGE_BONUS = 1.25;
+    private static final double MAX_ULT_POWER_BONUS = 1.00;
+    private static final int MAX_RICOCHET_ROLL = 6;
+
     // Estado de nuevas pasivas
     private boolean hasAegis = false;
     private boolean aegisReady = false;
-    private double aegisCooldownMax = 22.0;
+    private double aegisCooldownMax = 26.0;
     private double aegisTimer = 0.0;
 
     private int ricochetBounces = 0;
@@ -122,7 +127,7 @@ public class SynergyRelicSystem {
     public void resetForRun() {
         hasAegis = false;
         aegisReady = false;
-        aegisCooldownMax = 22.0;
+        aegisCooldownMax = 26.0;
         aegisTimer = 0.0;
 
         ricochetBounces = 0;
@@ -142,7 +147,7 @@ public class SynergyRelicSystem {
 
     /**
      * Envuelve RelicFactory.generateChoices(...) sustituyendo 1 o 2 cartas por las nuevas
-     * mientras conserva exactamente la rareza sorteada (y la garantía Rare+ en jefes).
+     * mientras conserva exactamente la rareza sorteada (sin garantía Rara+ en jefes).
      */
     public List<Relic> generateEnhancedChoices(int floor, boolean bossFloor, Player player,
                                                SaveData save, Random rand) {
@@ -152,6 +157,15 @@ public class SynergyRelicSystem {
         Set<String> owned = collectOwnedNames(player);
         List<String> candidates = new ArrayList<>();
         for (String id : EXTRA_POOL_IDS) {
+            if ("ricochet".equals(id) && ricochetBounces >= MAX_RICOCHET_ROLL
+                    && player != null && player.weaponDamageBonus >= MAX_WEAPON_DMG_BONUS - 0.001) {
+                continue;
+            }
+            if ("conduit".equals(id)
+                    && ultimateChargeBonus >= MAX_ULT_CHARGE_BONUS - 0.001
+                    && ultimatePowerBonus >= MAX_ULT_POWER_BONUS - 0.001) {
+                continue;
+            }
             candidates.add(id);
         }
         Collections.shuffle(candidates, rand);
@@ -175,7 +189,7 @@ public class SynergyRelicSystem {
         int idx = r.ordinal();
         switch (id) {
             case "aegis": {
-                double[] cd = {24.0, 20.0, 17.0, 14.0, 11.0};
+                double[] cd = {26.0, 22.0, 19.0, 16.0, 13.0};
                 double c = cd[idx];
                 return new Relic("Escudo Rúnico",
                     String.format(Locale.US, "Bloquea 1 golpe y se recarga cada %.0fs.", c),
@@ -187,20 +201,20 @@ public class SynergyRelicSystem {
                     });
             }
             case "ricochet": {
-                int[] bAdd = {1, 2, 2, 3, 4};
-                int[] dPct = {8, 12, 16, 22, 30};
+                int[] bAdd = {1, 1, 2, 2, 3};
+                int[] dPct = {5, 8, 11, 15, 20};
                 int b = bAdd[idx];
                 int d = dPct[idx];
                 return new Relic("Proyectil Rebote",
-                    "Virotes rebotan " + b + " veces en muros y +" + d + "% daño arma.",
+                    "Virotes rebotan " + b + (b == 1 ? " vez" : " veces") + " en muros y +" + d + "% bono daño.",
                     new Color(92, 248, 225), r, true, () -> {
-                        ricochetBounces = Math.min(8, ricochetBounces + b);
-                        player.weaponDamage *= (1.0 + d / 100.0);
+                        ricochetBounces = Math.min(MAX_RICOCHET_ROLL, ricochetBounces + b);
+                        player.addWeaponDamageBonus(d / 100.0);
                     });
             }
             case "magnet": {
                 int[] rad = {140, 200, 270, 350, 450};
-                int[] gPct = {10, 15, 20, 28, 38};
+                int[] gPct = {8, 12, 18, 25, 34};
                 int rx = rad[idx];
                 int gp = gPct[idx];
                 return new Relic("Imán Ancestral",
@@ -212,19 +226,19 @@ public class SynergyRelicSystem {
                     });
             }
             case "conduit": {
-                int[] cPct = {20, 30, 40, 55, 75};
-                int[] pPct = {15, 22, 30, 42, 58};
+                int[] cPct = {12, 18, 25, 35, 48};
+                int[] pPct = {8, 13, 18, 25, 34};
                 int cp = cPct[idx];
                 int pp = pPct[idx];
                 return new Relic("Canalizador Arcano",
-                    "+" + cp + "% carga ULT y +" + pp + "% potencia definitiva.",
+                    "+" + cp + "% carga ULT y +" + pp + "% pot. ULT (máx. +100%).",
                     new Color(196, 118, 255), r, true, () -> {
-                        ultimateChargeBonus += cp / 100.0;
-                        ultimatePowerBonus += pp / 100.0;
+                        ultimateChargeBonus = Math.min(MAX_ULT_CHARGE_BONUS, ultimateChargeBonus + cp / 100.0);
+                        ultimatePowerBonus = Math.min(MAX_ULT_POWER_BONUS, ultimatePowerBonus + pp / 100.0);
                     });
             }
             case "thorns": {
-                int[] dmg = {35, 50, 70, 95, 130};
+                int[] dmg = {28, 40, 55, 75, 100};
                 int td = dmg[idx];
                 return new Relic("Espinas de Hierro",
                     "Al recibir daño estallas por " + td + " dmg alrededor.",
@@ -232,14 +246,14 @@ public class SynergyRelicSystem {
             }
             default: { // "zephyr"
                 int[] spd = {18, 26, 36, 48, 62};
-                double[] dcd = {0.04, 0.06, 0.08, 0.11, 0.14};
+                double[] dcd = {0.04, 0.06, 0.08, 0.10, 0.13};
                 int s = spd[idx];
                 double dc = dcd[idx];
                 return new Relic("Vuelo Ligero",
                     String.format(Locale.US, "+%d vel. y -%.2fs recarga de dash.", s, dc),
                     new Color(145, 255, 175), r, false, () -> {
                         player.playerSpeed += s;
-                        player.dashMaxCooldown = Math.max(0.26, player.dashMaxCooldown - dc);
+                        player.dashMaxCooldown = Math.max(0.30, player.dashMaxCooldown - dc);
                     });
             }
         }
@@ -275,31 +289,30 @@ public class SynergyRelicSystem {
     private void applySynergyEffect(Synergy syn, Player player) {
         switch (syn) {
             case EXPLOSIVE_DASH:
-                player.lightningDashMult += 0.45;
-                player.burnDamage = Math.max(player.burnDamage, 14);
+                player.lightningDashMult = Math.min(2.20, player.lightningDashMult + 0.30);
+                player.burnDamage = Math.max(player.burnDamage, 12);
                 break;
             case VAMPIRIC_TEMPEST:
-                player.vampHeal += 8;
-                player.vampInterval = Math.max(2, player.vampInterval - 1);
-                player.weaponDamage *= 1.15;
+                player.vampHeal += 6;
+                player.vampInterval = Math.max(3, player.vampInterval - 1);
+                player.addWeaponDamageBonus(0.12);
                 break;
             case ARROW_STORM:
-                player.extraProjectiles++;
-                ricochetBounces = Math.min(9, ricochetBounces + 1);
-                player.attackInterval = Math.max(cryptclimber.config.GameConfig.MIN_ATTACK_INTERVAL,
-                    player.attackInterval * 0.88);
+                player.addExtraProjectiles(1);
+                ricochetBounces = Math.min(7, ricochetBounces + 1);
+                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.92);
                 break;
             case PHOENIX_FORTUNE:
-                player.runGoldBonus += 0.30;
+                player.runGoldBonus += 0.20;
                 break;
             case THORN_BASTION:
-                aegisCooldownMax = Math.max(6.0, aegisCooldownMax * 0.75);
-                thornsDamage = Math.max(thornsDamage, 55.0);
+                aegisCooldownMax = Math.max(8.0, aegisCooldownMax * 0.80);
+                thornsDamage = Math.max(thornsDamage, 45.0);
                 break;
             case AERIAL_OVERDRIVE:
                 player.maxJumps++;
-                ultimateChargeBonus += 0.35;
-                ultimatePowerBonus += 0.20;
+                ultimateChargeBonus = Math.min(MAX_ULT_CHARGE_BONUS, ultimateChargeBonus + 0.25);
+                ultimatePowerBonus = Math.min(MAX_ULT_POWER_BONUS, ultimatePowerBonus + 0.15);
                 break;
         }
     }
@@ -356,7 +369,7 @@ public class SynergyRelicSystem {
         }
 
         if (activeSynergies.contains(Synergy.THORN_BASTION)) {
-            triggerThornsBurst(cx, cy, thornsDamage * 2.0, 175.0, enemies, onHit, new Color(172, 132, 255));
+            triggerThornsBurst(cx, cy, thornsDamage * 1.6, 175.0, enemies, onHit, new Color(172, 132, 255));
         }
         return true;
     }
@@ -379,7 +392,7 @@ public class SynergyRelicSystem {
         dashBurstCd = 0.08;
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
-        double dmg = player.weaponDamage * 0.95;
+        double dmg = player.weaponDamage * 0.65;
         triggerThornsBurst(cx, cy, dmg, 95.0, enemies, onHit, new Color(255, 132, 48));
     }
 

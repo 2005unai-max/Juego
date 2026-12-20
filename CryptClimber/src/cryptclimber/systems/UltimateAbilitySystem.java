@@ -14,14 +14,18 @@ import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Set;
 
 public class UltimateAbilitySystem {
 
     public static final double MAX_CHARGE = 100.0;
-    private static final double PASSIVE_CHARGE_PER_SEC = 4.0;
+    private static final double PASSIVE_CHARGE_PER_SEC = 1.8;
+    private static final double MAX_CHARGE_RATE_MULT = 2.25;
+    private static final double MAX_POWER_MULT = 2.00;
 
     private static class ShockwaveFx {
         final double cx, cy, startR, maxR, maxLife;
@@ -71,7 +75,7 @@ public class UltimateAbilitySystem {
     private final List<BeamFx> beams = new ArrayList<>();
 
     public void resetForRun() {
-        charge = 25.0; // arranca parcialmente cargada para sentir el ritmo pronto
+        charge = 10.0;
         chargeRateMult = 1.0;
         powerMult = 1.0;
         timeSlowTimer = 0.0;
@@ -82,11 +86,11 @@ public class UltimateAbilitySystem {
     }
 
     public void setChargeRateMult(double mult) {
-        this.chargeRateMult = Math.max(0.5, mult);
+        this.chargeRateMult = Math.max(0.5, Math.min(MAX_CHARGE_RATE_MULT, mult));
     }
 
     public void setPowerMult(double mult) {
-        this.powerMult = Math.max(0.5, mult);
+        this.powerMult = Math.max(0.5, Math.min(MAX_POWER_MULT, mult));
     }
 
     public void addCharge(double rawAmount) {
@@ -95,19 +99,19 @@ public class UltimateAbilitySystem {
     }
 
     public void onEnemyHit(boolean isCrit) {
-        addCharge(isCrit ? 5.5 : 3.5);
+        addCharge(isCrit ? 3.0 : 1.8);
     }
 
     public void onEnemyKilled(boolean isBoss) {
-        addCharge(isBoss ? 30.0 : 9.0);
+        addCharge(isBoss ? 22.0 : 5.0);
     }
 
     public void onCoinCollected() {
-        addCharge(1.2);
+        addCharge(0.6);
     }
 
     public void onOrbBlocked() {
-        addCharge(4.5);
+        addCharge(2.5);
     }
 
     public void update(double dt) {
@@ -144,7 +148,7 @@ public class UltimateAbilitySystem {
         WeaponKind safeKind = (kind != null) ? kind : WeaponKind.SWORD;
         charge = 0.0;
         timesUsed++;
-        player.invulnTimer = Math.max(player.invulnTimer, 0.50);
+        player.invulnTimer = Math.max(player.invulnTimer, 0.45);
 
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
@@ -174,13 +178,13 @@ public class UltimateAbilitySystem {
 
     private void castSwordStorm(double cx, double cy, Player player, List<Enemy> enemies,
                                 List<EnemyOrb> enemyOrbs, HitCallback onHit, List<FloatingText> texts) {
-        double radius = Math.max(195.0, player.swordRange * 2.15);
-        double dmg = player.weaponDamage * 2.6 * powerMult;
+        double radius = Math.min(280.0, Math.max(185.0, player.swordRange * 1.95));
+        double dmg = player.weaponDamage * 2.0 * powerMult;
         Color col = player.fireBlade ? new Color(255, 130, 42) : new Color(255, 78, 108);
 
         shockwaves.add(new ShockwaveFx(cx, cy, 24, radius, 0.45, col, true));
         shockwaves.add(new ShockwaveFx(cx, cy, 12, radius * 0.78, 0.34, new Color(255, 232, 165), false));
-        clearEnemyOrbsInRadius(cx, cy, radius * 0.92, enemyOrbs);
+        clearEnemyOrbsInRadius(cx, cy, radius * 0.90, enemyOrbs);
 
         for (Enemy en : enemies) {
             double ecx = en.x + en.w / 2.0;
@@ -204,10 +208,10 @@ public class UltimateAbilitySystem {
     private void castBoltRain(double cx, double cy, double aimAngle, Player player,
                               List<PlayerProjectile> playerProjectiles, List<FloatingText> texts) {
         Color col = player.fireBlade ? new Color(255, 145, 45) : new Color(90, 255, 215);
-        int radialCount = 10 + Math.min(6, player.extraProjectiles * 2);
-        double speed = Math.max(660.0, player.boltSpeed * 1.18);
-        double dmg = player.weaponDamage * 1.45 * powerMult;
-        int pierce = Math.max(2, player.boltPierce + 2);
+        int radialCount = 8 + Math.min(4, player.extraProjectiles);
+        double speed = Math.max(640.0, player.boltSpeed * 1.15);
+        double dmg = player.weaponDamage * 1.20 * powerMult;
+        int pierce = Math.max(2, player.boltPierce + 1);
         int radius = 9;
 
         if (playerProjectiles != null) {
@@ -226,14 +230,14 @@ public class UltimateAbilitySystem {
                 playerProjectiles.add(new PlayerProjectile(
                     cx + Math.cos(a) * 18, cy + Math.sin(a) * 18,
                     Math.cos(a) * (speed * 1.15), Math.sin(a) * (speed * 1.15),
-                    dmg * 1.2, radius + 2, pierce + 1, player.fireBlade, new Color(255, 232, 120)
+                    dmg * 1.15, radius + 2, pierce, player.fireBlade, new Color(255, 232, 120)
                 ));
             }
         }
 
         shockwaves.add(new ShockwaveFx(cx, cy, 10, 76, 0.28, col, false));
-        timeSlowTimer = Math.max(timeSlowTimer, 0.8);
-        timeSlowFactor = 0.65;
+        timeSlowTimer = Math.max(timeSlowTimer, 0.65);
+        timeSlowFactor = 0.70;
 
         if (texts != null) {
             texts.add(new FloatingText(player.px - 44, player.py - 28,
@@ -246,8 +250,9 @@ public class UltimateAbilitySystem {
                                 HitCallback onHit, List<FloatingText> texts) {
         Color col = player.fireBlade ? new Color(255, 145, 50) : new Color(255, 208, 92);
         double[] offsets = {0.0, 0.22, -0.22, 0.48, -0.48};
-        double dmg = player.weaponDamage * 2.4 * powerMult;
-        double baseLen = Math.max(360.0, Math.min(560.0, player.swordRange * 2.1));
+        double dmg = player.weaponDamage * 1.85 * powerMult;
+        double baseLen = Math.max(340.0, Math.min(500.0, player.swordRange * 1.9));
+        Set<Enemy> hitEnemies = new HashSet<>();
 
         for (int i = 0; i < offsets.length; i++) {
             double ang = aimAngle + offsets[i];
@@ -259,12 +264,14 @@ public class UltimateAbilitySystem {
             double ey = cy + Math.sin(ang) * len;
 
             for (Enemy en : enemies) {
+                if (hitEnemies.contains(en)) continue;
                 double ecx = en.x + en.w / 2.0;
                 double ecy = en.y + en.h / 2.0;
                 if (distancePointToSegment(ecx, ecy, cx, cy, ex, ey) <= width + Math.max(en.w, en.h) * 0.42) {
+                    hitEnemies.add(en);
                     double knock = (en.type == 3 ? 130 : 290);
                     if (onHit != null) {
-                        onHit.onHitEnemy(en, i == 0 ? dmg * 1.25 : dmg * 0.85, col,
+                        onHit.onHitEnemy(en, i == 0 ? dmg * 1.20 : dmg * 0.75, col,
                             Math.cos(ang) * knock, -150, player.fireBlade);
                     }
                 }
@@ -290,16 +297,16 @@ public class UltimateAbilitySystem {
 
     private void castOrbitalNova(double cx, double cy, Player player, List<Enemy> enemies,
                                  List<EnemyOrb> enemyOrbs, HitCallback onHit, List<FloatingText> texts) {
-        double radius = 265.0;
-        double dmg = player.weaponDamage * 2.2 * powerMult;
+        double radius = 240.0;
+        double dmg = player.weaponDamage * 1.75 * powerMult;
         Color col = new Color(196, 118, 255);
 
         shockwaves.add(new ShockwaveFx(cx, cy, 18, radius, 0.55, col, true));
         shockwaves.add(new ShockwaveFx(cx, cy, 8, radius * 0.65, 0.40, new Color(120, 235, 255), false));
-        clearEnemyOrbsInRadius(cx, cy, radius * 1.4, enemyOrbs);
+        clearEnemyOrbsInRadius(cx, cy, radius * 1.25, enemyOrbs);
 
-        timeSlowTimer = 2.8;
-        timeSlowFactor = 0.42;
+        timeSlowTimer = 2.1;
+        timeSlowFactor = 0.50;
 
         for (Enemy en : enemies) {
             double ecx = en.x + en.w / 2.0;

@@ -27,29 +27,29 @@ public class HeroClassSystem {
         KNIGHT(
             "Caballero",
             "Égida de Hierro",
-            "+30 HP máx, +0.15 HP/s y escudo que absorbe 1 golpe por piso.",
+            "+25 HP máx, +0.15 HP/s y escudo que absorbe 1 golpe por piso.",
             0, "Inicial",
             new Color(115, 195, 255)
         ),
         ROGUE(
             "Pícaro",
             "Paso Sombrío",
-            "+12% crítico, +0.25x daño crít., +45 vel., dash más rápido (-15 HP).",
-            80, "Piso 3 o 40 bajas",
+            "+10% crítico, +0.15x daño crít., +35 vel., dash -0.12s (-15 HP).",
+            140, "Piso 3 o 40 bajas",
             new Color(92, 238, 145)
         ),
         PYROMANCER(
             "Piromante",
             "Sangre Ígnea",
-            "Empieza con quemadura (+2 daño/piso) y +10% daño de arma (-10 HP).",
-            150, "Piso 5 o combo x8",
+            "Empieza con quemadura (+1.5/piso) y +8% bono daño (-10 HP).",
+            260, "Piso 5 o combo x8",
             new Color(255, 130, 48)
         ),
         ARCANIST(
             "Arcanista",
             "Flujo Astral",
-            "-18% recarga de arma, +1 salto aéreo, +1 perf. y +15% oro.",
-            240, "Piso 6, 1 jefe o 150 bajas",
+            "-12% recarga de arma, +1 salto aéreo, +1 perf. y +10% oro.",
+            420, "Piso 6, 1 jefe o 150 bajas",
             new Color(196, 102, 255)
         );
 
@@ -186,7 +186,7 @@ public class HeroClassSystem {
 
         switch (selected) {
             case KNIGHT:
-                player.maxHp += 30;
+                player.maxHp += 25;
                 player.hp = player.maxHp;
                 player.hpRegen += 0.15;
                 floorShieldActive = true;
@@ -194,23 +194,23 @@ public class HeroClassSystem {
             case ROGUE:
                 player.maxHp = Math.max(60, player.maxHp - 15);
                 player.hp = player.maxHp;
-                player.critChance = Math.min(0.90, player.critChance + 0.12);
-                player.critMult += 0.25;
-                player.playerSpeed += 45;
-                player.dashMaxCooldown = Math.max(0.28, player.dashMaxCooldown - 0.16);
+                player.critChance = Math.min(0.85, player.critChance + 0.10);
+                player.addCritMult(0.15);
+                player.playerSpeed += 35;
+                player.dashMaxCooldown = Math.max(0.30, player.dashMaxCooldown - 0.12);
                 break;
             case PYROMANCER:
                 player.maxHp = Math.max(60, player.maxHp - 10);
                 player.hp = player.maxHp;
                 player.fireBlade = true;
-                player.burnDamage = Math.max(player.burnDamage, 10);
-                player.weaponDamage *= 1.10;
+                player.burnDamage = Math.max(player.burnDamage, 8);
+                player.addWeaponDamageBonus(0.08);
                 break;
             case ARCANIST:
-                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.82);
+                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.88);
                 player.maxJumps++;
                 player.boltPierce++;
-                player.runGoldBonus += 0.15;
+                player.runGoldBonus += 0.10;
                 break;
         }
     }
@@ -224,7 +224,7 @@ public class HeroClassSystem {
             shieldBreakAnim = 0.0;
         } else if (selected == HeroClass.PYROMANCER && player != null) {
             player.fireBlade = true;
-            player.burnDamage = Math.max(player.burnDamage, 10 + (Math.max(1, floorNum) - 1) * 2.0);
+            player.burnDamage = Math.max(player.burnDamage, 8 + (Math.max(1, floorNum) - 1) * 1.5);
         }
     }
 

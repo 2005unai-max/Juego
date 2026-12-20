@@ -149,7 +149,7 @@ public class SaveData {
     }
 
     public double getBaseDamage(WeaponType w) {
-        return (w == WeaponType.SWORD) ? (24 + lvlDmg * 6) : (32 + lvlDmg * 8);
+        return (w == WeaponType.SWORD) ? (24 + lvlDmg * 4) : (32 + lvlDmg * 5);
     }
 
     public double getBaseAttackInterval(WeaponType w) {
@@ -174,7 +174,8 @@ public class SaveData {
     }
 
     public int getUpgradeCost(int idx) {
-        return 20 + getUpgradeLevel(idx) * 20;
+        int lvl = getUpgradeLevel(idx);
+        return 35 + lvl * 35;
     }
 
     public UpgradeResult buyUpgrade(int idx) {
@@ -195,11 +196,11 @@ public class SaveData {
         switch (idx) {
             case 0: lvlHp++;    msg = "¡Vitalidad mejorada (+20 HP máx)!"; break;
             case 1: lvlRegen++; msg = "¡Regeneración mejorada (+0.25 HP/s)!"; break;
-            case 2: lvlDmg++;   msg = "¡Fuerza mejorada (+6 espada / +8 ballesta)!"; break;
+            case 2: lvlDmg++;   msg = "¡Fuerza mejorada (+4 espada / +5 ballesta)!"; break;
             case 3: lvlRange++; msg = "¡Alcance mejorado (+10 px / perforación)!"; break;
             case 4: lvlCrit++;  msg = "¡Crítico mejorado (+5%)!"; break;
             case 5: lvlSpeed++; msg = "¡Agilidad mejorada (+25 velocidad)!"; break;
-            case 6: lvlGold++;  msg = "¡Codicia mejorada (+15% oro)!"; break;
+            case 6: lvlGold++;  msg = "¡Codicia mejorada (+10% oro)!"; break;
         }
         save();
         return new UpgradeResult(true, msg, new Color(90, 255, 140));

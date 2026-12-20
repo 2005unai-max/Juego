@@ -1,5 +1,5 @@
 #Crypt Climber Game Modes and Seeds
-#Sun Dec 20 19:12:44 CET 2026
+#Mon Dec 21 00:27:14 CET 2026
 ascLevel=1
 bestAsc1=0
 bestAsc2=0
@@ -7,7 +7,7 @@ bestAsc3=0
 bestAsc4=0
 bestAsc5=0
 bestBossRush=0
-bestNormal=95
-lastSeed=L33W8A6S
+bestNormal=10
+lastSeed=AFJCKXH2
 maxAscUnlocked=1
 mode=NORMAL

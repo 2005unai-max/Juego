@@ -12,7 +12,6 @@ import cryptclimber.model.WorldItems.Spike;
 import cryptclimber.world.LevelManager;
 import java.awt.BasicStroke;
 import java.awt.Color;
-import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
 import java.util.ArrayList;
@@ -22,10 +21,13 @@ import java.util.Random;
 
 public class ExtraEnemySystem {
 
+    private static final double BOMBER_BLAST_RADIUS = 108.0;
+    private static final double TURRET_LASER_RANGE = 520.0;
+
     public enum Kind {
-        SHIELD_KNIGHT("Caballero Escudo", 72, 68, 32, 42, 16, new Color(115, 168, 224)),
-        BOMBER("Volátil Ígneo", 42, 118, 30, 30, 14, new Color(255, 112, 48)),
-        TURRET("Torreta Rúnica", 64, 0, 30, 34, 12, new Color(188, 96, 255));
+        SHIELD_KNIGHT("Caballero Escudo", 78, 68, 32, 42, 14, new Color(115, 168, 224)),
+        BOMBER("Volátil Ígneo", 45, 118, 30, 30, 12, new Color(255, 112, 48)),
+        TURRET("Torreta Rúnica", 68, 0, 30, 34, 10, new Color(188, 96, 255));
 
         public final String displayName;
         public final double baseHp;
@@ -89,6 +91,7 @@ public class ExtraEnemySystem {
 
         // Estado específico de Torreta Rúnica
         public double aimAngle = Math.PI;
+        public double aimDist = TURRET_LASER_RANGE;
         public double fireCooldown = 1.9;
         public double chargeTimer = 0.0;
         public int pendingBurstShots = 0;
@@ -142,7 +145,10 @@ public class ExtraEnemySystem {
     private final List<ExtraEnemy> enemies = new ArrayList<>();
     private final List<TurretBolt> bolts = new ArrayList<>();
     private final List<BlastRing> blastRings = new ArrayList<>();
+    private int currentFloor = 1;
     private double floorScale = 1.0;
+    private double hpScale = 1.0;
+    private double contactScale = 1.0;
 
     public void clear() {
         enemies.clear();
@@ -153,7 +159,10 @@ public class ExtraEnemySystem {
     public void spawnForFloor(int floorNum, boolean isBossFloor, LevelManager level,
                               Player player, Random rand, double enemyHpMult, double enemySpeedMult) {
         clear();
-        floorScale = 1.0 + (Math.max(1, floorNum) - 1) * 0.22;
+        currentFloor = Math.max(1, floorNum);
+        floorScale = 1.0 + (currentFloor - 1) * 0.22;
+        hpScale = floorScale * (1.0 + Math.max(0, currentFloor - 4) * 0.04);
+        contactScale = 1.0 + Math.min(0.55, (currentFloor - 1) * 0.04);
         if (isBossFloor || floorNum < 2 || level == null || rand == null) return;
 
         int count = (floorNum == 2) ? 1 : (floorNum < 6 ? (1 + rand.nextInt(2)) : (2 + rand.nextInt(2)));
@@ -170,7 +179,7 @@ public class ExtraEnemySystem {
             double[] pos = findSpawnPos(chosen, level, player, rand);
             if (pos == null) continue;
 
-            double hp = chosen.baseHp * floorScale * enemyHpMult;
+            double hp = chosen.baseHp * hpScale * enemyHpMult;
             double speed = chosen.baseSpeed * enemySpeedMult;
             ExtraEnemy ee = new ExtraEnemy(chosen, pos[0], pos[1], hp, speed);
             ee.fireCooldown = 1.5 + rand.nextDouble() * 1.4;
@@ -195,7 +204,9 @@ public class ExtraEnemySystem {
             }
 
             if (row < 2 || row >= ROWS - 1) continue;
-            if (level.map[row][col] != 0 || level.map[row + 1][col] != 1) continue;
+            int below = level.map[row + 1][col];
+            boolean validSupport = (kind == Kind.TURRET) ? (below == 1 || below == 2) : (below == 1);
+            if (level.map[row][col] != 0 || !validSupport) continue;
 
             double sx = col * TILE + (TILE - kind.width) / 2.0;
             double sy = (row + 1) * TILE - kind.height;
@@ -211,7 +222,8 @@ public class ExtraEnemySystem {
     private int findPlatformRow(LevelManager level, int col, Random rand) {
         List<Integer> candidates = new ArrayList<>();
         for (int r = 4; r < ROWS - 2; r++) {
-            if (level.map[r][col] == 0 && level.map[r - 1][col] == 0 && level.map[r + 1][col] == 1) {
+            if (level.map[r][col] == 0 && level.map[r - 1][col] == 0
+                    && (level.map[r + 1][col] == 1 || level.map[r + 1][col] == 2)) {
                 candidates.add(r);
             }
         }
@@ -254,6 +266,9 @@ public class ExtraEnemySystem {
             if (e.burnTimer > 0 && !e.lethalPrimed) {
                 e.burnTimer = Math.max(0.0, e.burnTimer - enemyDt);
                 e.hp -= e.burnDps * enemyDt;
+                if (e.burnTimer <= 0.0) {
+                    e.burnDps = 0.0;
+                }
                 if (e.hp <= 0) {
                     handleDeath(e, true, dead, exploding, texts, onKill, onBurst, rand);
                     continue;
@@ -265,13 +280,13 @@ public class ExtraEnemySystem {
             } else if (e.kind == Kind.BOMBER) {
                 updateBomber(e, enemyDt, gravityMult, player, level, texts, exploding);
             } else {
-                updateTurret(e, enemyDt, player, texts);
+                updateTurret(e, enemyDt, player, level, texts);
             }
 
             // Daño por contacto si el jugador no está en dash ni invulnerable
             if (player != null && !e.lethalPrimed && player.invulnTimer <= 0 && player.dashTimer <= 0) {
                 if (intersects(player.px, player.py, player.pw, player.ph, e.x, e.y, e.w, e.h)) {
-                    if (onPlayerHit != null) onPlayerHit.onHitPlayer(e.kind.contactDmg);
+                    if (onPlayerHit != null) onPlayerHit.onHitPlayer(e.kind.contactDmg * contactScale);
                 }
             }
         }
@@ -351,7 +366,8 @@ public class ExtraEnemySystem {
         applyGravityAndMove(e, dt, gravityMult, level);
     }
 
-    private void updateTurret(ExtraEnemy e, double dt, Player player, List<FloatingText> texts) {
+    private void updateTurret(ExtraEnemy e, double dt, Player player, LevelManager level,
+                              List<FloatingText> texts) {
         if (player == null) return;
         double dx = (player.px + player.pw / 2.0) - e.centerX();
         double dy = (player.py + player.ph / 2.0) - (e.y + 12);
@@ -364,6 +380,7 @@ public class ExtraEnemySystem {
                 e.pendingBurstShots--;
                 e.burstTimer = 0.18;
             }
+            e.aimDist = computeLaserDistance(e, level, TURRET_LASER_RANGE);
             return;
         }
 
@@ -373,6 +390,7 @@ public class ExtraEnemySystem {
             if (e.chargeTimer > 0.34) {
                 e.aimAngle = Math.atan2(dy, dx);
             }
+            e.aimDist = computeLaserDistance(e, level, TURRET_LASER_RANGE);
             if (e.chargeTimer <= 0) {
                 fireTurretBolt(e);
                 e.pendingBurstShots = 1;
@@ -383,6 +401,7 @@ public class ExtraEnemySystem {
         }
 
         e.aimAngle = Math.atan2(dy, dx);
+        e.aimDist = computeLaserDistance(e, level, TURRET_LASER_RANGE);
         e.fireCooldown -= dt;
         if (e.fireCooldown <= 0 && Math.hypot(dx, dy) <= 680) {
             e.chargeTimer = 0.65;
@@ -392,9 +411,23 @@ public class ExtraEnemySystem {
         }
     }
 
+    private double computeLaserDistance(ExtraEnemy e, LevelManager level, double maxDist) {
+        if (level == null) return maxDist;
+        double sx = e.centerX();
+        double sy = e.y + 12;
+        double cos = Math.cos(e.aimAngle);
+        double sin = Math.sin(e.aimAngle);
+        for (double d = 12.0; d <= maxDist; d += 12.0) {
+            if (level.isSolidTile(sx + cos * d, sy + sin * d)) {
+                return d;
+            }
+        }
+        return maxDist;
+    }
+
     private void fireTurretBolt(ExtraEnemy e) {
         double spd = 365.0;
-        double dmg = 14.0 + Math.min(12.0, (floorScale - 1.0) * 14.0);
+        double dmg = 12.0 + Math.min(18.0, currentFloor * 1.0);
         double bx = e.centerX() + Math.cos(e.aimAngle) * 14;
         double by = e.y + 12 + Math.sin(e.aimAngle) * 14;
         bolts.add(new TurretBolt(bx, by, Math.cos(e.aimAngle) * spd, Math.sin(e.aimAngle) * spd, dmg));
@@ -412,14 +445,23 @@ public class ExtraEnemySystem {
             e.x = nextX;
         }
 
+        double prevBottom = e.y + e.h;
         double nextY = e.y + e.vy * dt;
         e.onGround = false;
-        if (e.vy >= 0 && level != null && (level.isSolidTile(e.x + 4, nextY + e.h)
-                || level.isSolidTile(e.x + e.w - 4, nextY + e.h))) {
+        if (e.vy >= 0 && level != null) {
             int row = (int) ((nextY + e.h) / TILE);
-            e.y = row * TILE - e.h;
-            e.vy = 0;
-            e.onGround = true;
+            int c1 = (int) ((e.x + 4) / TILE);
+            int c2 = (int) ((e.x + e.w - 4) / TILE);
+            boolean hitSolid = level.isSolidCell(c1, row) || level.isSolidCell(c2, row);
+            boolean hitPlatform = (level.isPlatformCell(c1, row) || level.isPlatformCell(c2, row))
+                && prevBottom <= row * TILE + 8;
+            if (hitSolid || hitPlatform) {
+                e.y = row * TILE - e.h;
+                e.vy = 0;
+                e.onGround = true;
+            } else {
+                e.y = Math.min(HEIGHT - TILE - e.h, nextY);
+            }
         } else if (e.vy < 0 && level != null && (level.isSolidTile(e.x + 4, nextY)
                 || level.isSolidTile(e.x + e.w - 4, nextY))) {
             e.vy = 0;
@@ -434,7 +476,9 @@ public class ExtraEnemySystem {
                                 BurstFxCallback onBurst, List<FloatingText> texts, Random rand) {
         double cx = bomber.centerX();
         double cy = bomber.centerY();
-        double blastR = 108.0;
+        double blastR = BOMBER_BLAST_RADIUS;
+        double playerBlastDmg = 18.0 + Math.min(20.0, currentFloor * 1.1);
+        double enemyBlastDmg = 48.0 * hpScale;
 
         blastRings.add(new BlastRing(cx, cy, blastR, 0.36, new Color(255, 112, 42)));
         blastRings.add(new BlastRing(cx, cy, blastR * 0.65, 0.25, new Color(255, 232, 130)));
@@ -444,7 +488,7 @@ public class ExtraEnemySystem {
             double pDist = Math.hypot((player.px + player.pw / 2.0) - cx,
                                       (player.py + player.ph / 2.0) - cy);
             if (pDist <= blastR) {
-                if (onPlayerHit != null) onPlayerHit.onHitPlayer(26.0);
+                if (onPlayerHit != null) onPlayerHit.onHitPlayer(playerBlastDmg);
             }
         }
 
@@ -456,7 +500,7 @@ public class ExtraEnemySystem {
                 double ey = en.y + en.h / 2.0;
                 if (Math.hypot(ex - cx, ey - cy) <= blastR + Math.max(en.w, en.h) * 0.4) {
                     double ang = Math.atan2(ey - cy, ex - cx);
-                    onBlastEnemy.onBlastEnemy(en, 46.0 * floorScale,
+                    onBlastEnemy.onBlastEnemy(en, enemyBlastDmg,
                         new Color(255, 138, 48), Math.cos(ang) * 260, -210);
                 }
             }
@@ -466,15 +510,18 @@ public class ExtraEnemySystem {
         for (ExtraEnemy other : enemies) {
             if (other == bomber || alreadyDead.contains(other) || other.lethalPrimed) continue;
             if (Math.hypot(other.centerX() - cx, other.centerY() - cy) <= blastR) {
-                other.hp -= 46.0 * floorScale;
+                other.hp -= enemyBlastDmg;
                 other.hitFlash = 0.14;
                 if (other.hp <= 0) {
                     if (other.kind == Kind.BOMBER) {
                         other.primed = true;
                         other.lethalPrimed = true;
-                        other.fuseTimer = 0.25;
+                        other.killedByPlayer = other.killedByPlayer || bomber.killedByPlayer;
+                        other.fuseTimer = Math.min(other.fuseTimer > 0 ? other.fuseTimer : 0.25, 0.25);
+                        other.hp = 0;
                     } else {
                         alreadyDead.add(other);
+                        if (onBurst != null) onBurst.onBurst(other.centerX(), other.centerY(), other.kind.accent, 10);
                         rewardKill(other, onKill, rand);
                     }
                 }
@@ -751,13 +798,14 @@ public class ExtraEnemySystem {
 
         if (e.primed) {
             // Círculo de aviso del radio real de explosión
+            int rWarn = (int) BOMBER_BLAST_RADIUS;
             int pulseAlpha = 60 + (int) (Math.abs(Math.sin(animTime * 22)) * 110);
             g.setColor(new Color(255, 82, 42, pulseAlpha / 3));
-            g.fillOval(cx - 108, cy - 108, 216, 216);
+            g.fillOval(cx - rWarn, cy - rWarn, rWarn * 2, rWarn * 2);
             g.setColor(new Color(255, 168, 72, Math.min(255, pulseAlpha + 40)));
             g.setStroke(new BasicStroke(2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
                 1f, new float[]{8f, 6f}, (float) (animTime * 30)));
-            g.drawOval(cx - 108, cy - 108, 216, 216);
+            g.drawOval(cx - rWarn, cy - rWarn, rWarn * 2, rWarn * 2);
             g.setStroke(new BasicStroke(1f));
         }
 
@@ -786,10 +834,10 @@ public class ExtraEnemySystem {
         int x = (int) e.x, y = (int) e.y;
         int cx = (int) e.centerX(), eyeY = y + 12;
 
-        // Línea de láser de advertencia antes de disparar
+        // Línea de láser de advertencia antes de disparar (recortada contra muros)
         if (e.chargeTimer > 0) {
-            int ex = (int) (cx + Math.cos(e.aimAngle) * 520);
-            int ey = (int) (eyeY + Math.sin(e.aimAngle) * 520);
+            int ex = (int) (cx + Math.cos(e.aimAngle) * e.aimDist);
+            int ey = (int) (eyeY + Math.sin(e.aimAngle) * e.aimDist);
             int alpha = 100 + (int) (Math.abs(Math.sin(animTime * 26)) * 130);
             g.setColor(new Color(224, 108, 255, Math.min(255, alpha)));
             g.setStroke(new BasicStroke(e.chargeTimer < 0.25 ? 2.6f : 1.4f,
