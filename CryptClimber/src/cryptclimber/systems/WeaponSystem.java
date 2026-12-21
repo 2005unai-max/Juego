@@ -18,9 +18,9 @@ import java.io.FileInputStream;
 import java.io.FileOutputStream;
 import java.io.IOException;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.EnumSet;
-import java.util.HashMap;
-import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -31,6 +31,7 @@ import java.util.Set;
 public class WeaponSystem {
 
     private static final String WEAPON_FILE = "crypt_climber_weapons.txt";
+    private static final double MAX_CRIT_CHANCE = 0.85;
 
     public enum WeaponKind {
         SWORD(
@@ -133,7 +134,7 @@ public class WeaponSystem {
 
     private final List<ThrustEffect> activeThrusts = new ArrayList<>();
     private final List<OrbBurst> blockBursts = new ArrayList<>();
-    private final Map<Enemy, Double> orbHitCooldowns = new HashMap<>();
+    private final Map<Enemy, Double> orbHitCooldowns = new IdentityHashMap<>();
     private double orbitAngle = 0.0;
     private int blockedProjectiles = 0;
 
@@ -271,7 +272,7 @@ public class WeaponSystem {
             int prevCritLvl = save.getWeaponCritLevel(prevKey);
             int newCritLvl = save.getWeaponCritLevel(newKey);
             save.setActiveWeaponKey(newKey);
-            player.critChance = Math.max(0.0, Math.min(0.85,
+            player.critChance = Math.max(0.0, Math.min(MAX_CRIT_CHANCE,
                 player.critChance + (newCritLvl - prevCritLvl) * 0.05));
         }
 
@@ -325,8 +326,9 @@ public class WeaponSystem {
                 player.swordRange = Math.min(300, player.swordRange + 11);
                 player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.96);
                 if (player.weaponLevel >= 3 && player.weaponLevel % 2 == 1) {
-                    player.critChance = Math.min(0.85, player.critChance + 0.03);
-                    gainedCrit = true;
+                    double prevCrit = player.critChance;
+                    player.critChance = Math.min(MAX_CRIT_CHANCE, player.critChance + 0.03);
+                    if (player.critChance > prevCrit + 0.0001) gainedCrit = true;
                 }
                 if (player.weaponLevel == 5 || player.weaponLevel == 9) {
                     double prev = player.critMult;
@@ -336,8 +338,9 @@ public class WeaponSystem {
             } else {
                 player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.96);
                 if (player.weaponLevel >= 3 && player.weaponLevel % 2 == 1) {
-                    player.critChance = Math.min(0.85, player.critChance + 0.03);
-                    gainedCrit = true;
+                    double prevCrit = player.critChance;
+                    player.critChance = Math.min(MAX_CRIT_CHANCE, player.critChance + 0.03);
+                    if (player.critChance > prevCrit + 0.0001) gainedCrit = true;
                 }
             }
         }
@@ -378,7 +381,8 @@ public class WeaponSystem {
         if (selected != WeaponKind.ORBS || player == null) return;
 
         // Limpia enfriamientos de enemigos eliminados o expirados
-        Set<Enemy> aliveSet = (enemies != null) ? new HashSet<>(enemies) : new HashSet<>();
+        Set<Enemy> aliveSet = Collections.newSetFromMap(new IdentityHashMap<>());
+        if (enemies != null) aliveSet.addAll(enemies);
         orbHitCooldowns.entrySet().removeIf(entry -> {
             double nextCd = entry.getValue() - dt;
             if (nextCd <= 0 || !aliveSet.contains(entry.getKey())) {
@@ -390,7 +394,7 @@ public class WeaponSystem {
 
         double spinSpeed = Math.min(6.0,
             2.8 + Math.max(0.0, 1.2 - player.attackInterval) * 2.1 + (player.weaponLevel - 1) * 0.18);
-        orbitAngle += spinSpeed * dt;
+        orbitAngle = (orbitAngle + spinSpeed * dt) % (Math.PI * 2.0);
 
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
@@ -412,7 +416,7 @@ public class WeaponSystem {
             // Dañar enemigos tocados por el orbe
             if (enemySnapshot != null) {
                 for (Enemy en : enemySnapshot) {
-                    if (orbHitCooldowns.containsKey(en)) continue;
+                    if (en == null || en.hp <= 0 || orbHitCooldowns.containsKey(en)) continue;
                     double closestX = Math.max(en.x, Math.min(ox, en.x + en.w));
                     double closestY = Math.max(en.y, Math.min(oy, en.y + en.h));
                     if (Math.hypot(ox - closestX, oy - closestY) <= orbHitR) {
@@ -429,6 +433,7 @@ public class WeaponSystem {
                 Iterator<EnemyOrb> oit = enemyOrbs.iterator();
                 while (oit.hasNext()) {
                     EnemyOrb eo = oit.next();
+                    if (eo == null) continue;
                     if (Math.hypot(eo.x - ox, eo.y - oy) <= orbHitR + 9) {
                         blockedProjectiles++;
                         blockBursts.add(new OrbBurst(eo.x, eo.y, 0.22, new Color(165, 240, 255)));
@@ -471,7 +476,7 @@ public class WeaponSystem {
             : (player.weaponLevel >= 2 ? player.getWeaponRarity().color : selected.accent);
 
         int thrustCount = 1 + Math.min(2, player.extraProjectiles);
-        Set<Enemy> alreadyHit = new HashSet<>();
+        Set<Enemy> alreadyHit = Collections.newSetFromMap(new IdentityHashMap<>());
         List<Enemy> enemySnapshot = new ArrayList<>(enemies);
 
         for (int i = 0; i < thrustCount; i++) {
@@ -486,7 +491,7 @@ public class WeaponSystem {
             double ey = cy + Math.sin(ang) * len;
 
             for (Enemy en : enemySnapshot) {
-                if (alreadyHit.contains(en)) continue;
+                if (en == null || en.hp <= 0 || alreadyHit.contains(en)) continue;
                 double ecx = en.x + en.w / 2.0;
                 double ecy = en.y + en.h / 2.0;
                 double dist = distancePointToSegment(ecx, ecy, cx, cy, ex, ey);

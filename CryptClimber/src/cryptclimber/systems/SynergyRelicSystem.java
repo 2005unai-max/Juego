@@ -102,6 +102,8 @@ public class SynergyRelicSystem {
 
     private static final double MAX_ULT_CHARGE_BONUS = 1.25;
     private static final double MAX_ULT_POWER_BONUS = 1.00;
+    private static final double MIN_AEGIS_COOLDOWN = 8.0;
+    private static final double MIN_DASH_COOLDOWN = 0.24;
     private static final int MAX_RICOCHET_ROLL = 6;
 
     // Estado de nuevas pasivas
@@ -157,6 +159,9 @@ public class SynergyRelicSystem {
         Set<String> owned = collectOwnedNames(player);
         List<String> candidates = new ArrayList<>();
         for (String id : EXTRA_POOL_IDS) {
+            if ("aegis".equals(id) && hasAegis && aegisCooldownMax <= MIN_AEGIS_COOLDOWN + 0.001) {
+                continue;
+            }
             if ("ricochet".equals(id) && ricochetBounces >= MAX_RICOCHET_ROLL
                     && player != null && player.weaponDamageBonus >= MAX_WEAPON_DMG_BONUS - 0.001) {
                 continue;
@@ -191,11 +196,27 @@ public class SynergyRelicSystem {
             case "aegis": {
                 double[] cd = {26.0, 22.0, 19.0, 16.0, 13.0};
                 double c = cd[idx];
-                return new Relic("Escudo Rúnico",
-                    String.format(Locale.US, "Bloquea 1 golpe y se recarga cada %.0fs.", c),
+                double baseCd = activeSynergies.contains(Synergy.THORN_BASTION)
+                    ? Math.max(MIN_AEGIS_COOLDOWN, c * 0.80) : c;
+                boolean improvesViaFallback = hasAegis && baseCd >= aegisCooldownMax - 0.05;
+                double previewCd = improvesViaFallback
+                    ? Math.max(MIN_AEGIS_COOLDOWN, aegisCooldownMax - 1.5)
+                    : (hasAegis ? Math.min(aegisCooldownMax, baseCd) : baseCd);
+                String desc = improvesViaFallback
+                    ? String.format(Locale.US, "Recarga Escudo Rúnico: %.1fs → %.1fs.", aegisCooldownMax, previewCd)
+                    : String.format(Locale.US, "Bloquea 1 golpe y se recarga cada %.1fs.", previewCd);
+                return new Relic("Escudo Rúnico", desc,
                     new Color(108, 212, 255), r, false, () -> {
-                        hasAegis = true;
-                        aegisCooldownMax = Math.min(aegisCooldownMax, c);
+                        double applyBase = activeSynergies.contains(Synergy.THORN_BASTION)
+                            ? Math.max(MIN_AEGIS_COOLDOWN, c * 0.80) : c;
+                        if (hasAegis) {
+                            aegisCooldownMax = (applyBase < aegisCooldownMax - 0.05)
+                                ? applyBase
+                                : Math.max(MIN_AEGIS_COOLDOWN, aegisCooldownMax - 1.5);
+                        } else {
+                            hasAegis = true;
+                            aegisCooldownMax = applyBase;
+                        }
                         aegisReady = true;
                         aegisTimer = 0.0;
                     });
@@ -209,7 +230,7 @@ public class SynergyRelicSystem {
                     "Virotes rebotan " + b + (b == 1 ? " vez" : " veces") + " en muros y +" + d + "% bono daño.",
                     new Color(92, 248, 225), r, true, () -> {
                         ricochetBounces = Math.min(MAX_RICOCHET_ROLL, ricochetBounces + b);
-                        player.addWeaponDamageBonus(d / 100.0);
+                        if (player != null) player.addWeaponDamageBonus(d / 100.0);
                     });
             }
             case "magnet": {
@@ -222,7 +243,7 @@ public class SynergyRelicSystem {
                     new Color(255, 214, 88), r, false, () -> {
                         extraMagnetRadius += rx;
                         extraMagnetSpeed += 90;
-                        player.runGoldBonus += gp / 100.0;
+                        if (player != null) player.runGoldBonus += gp / 100.0;
                     });
             }
             case "conduit": {
@@ -230,8 +251,10 @@ public class SynergyRelicSystem {
                 int[] pPct = {8, 13, 18, 25, 34};
                 int cp = cPct[idx];
                 int pp = pPct[idx];
+                int maxChargePct = (int) Math.round(MAX_ULT_CHARGE_BONUS * 100.0);
+                int maxPowerPct = (int) Math.round(MAX_ULT_POWER_BONUS * 100.0);
                 return new Relic("Canalizador Arcano",
-                    "+" + cp + "% carga ULT y +" + pp + "% pot. ULT (máx. +100%).",
+                    "+" + cp + "% carga ULT (máx.+" + maxChargePct + "%) y +" + pp + "% pot. (máx.+" + maxPowerPct + "%).",
                     new Color(196, 118, 255), r, true, () -> {
                         ultimateChargeBonus = Math.min(MAX_ULT_CHARGE_BONUS, ultimateChargeBonus + cp / 100.0);
                         ultimatePowerBonus = Math.min(MAX_ULT_POWER_BONUS, ultimatePowerBonus + pp / 100.0);
@@ -252,8 +275,11 @@ public class SynergyRelicSystem {
                 return new Relic("Vuelo Ligero",
                     String.format(Locale.US, "+%d vel. y -%.2fs recarga de dash.", s, dc),
                     new Color(145, 255, 175), r, false, () -> {
-                        player.playerSpeed += s;
-                        player.dashMaxCooldown = Math.max(0.30, player.dashMaxCooldown - dc);
+                        if (player != null) {
+                            player.playerSpeed += s;
+                            player.dashMaxCooldown = Math.min(player.dashMaxCooldown,
+                                Math.max(MIN_DASH_COOLDOWN, player.dashMaxCooldown - dc));
+                        }
                     });
             }
         }
@@ -299,14 +325,15 @@ public class SynergyRelicSystem {
                 break;
             case ARROW_STORM:
                 player.addExtraProjectiles(1);
-                ricochetBounces = Math.min(7, ricochetBounces + 1);
-                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.92);
+                ricochetBounces = Math.min(MAX_RICOCHET_ROLL + 1, ricochetBounces + 1);
+                player.attackInterval = Math.min(player.attackInterval,
+                    Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.92));
                 break;
             case PHOENIX_FORTUNE:
                 player.runGoldBonus += 0.20;
                 break;
             case THORN_BASTION:
-                aegisCooldownMax = Math.max(8.0, aegisCooldownMax * 0.80);
+                aegisCooldownMax = Math.max(MIN_AEGIS_COOLDOWN, aegisCooldownMax * 0.80);
                 thornsDamage = Math.max(thornsDamage, 45.0);
                 break;
             case AERIAL_OVERDRIVE:
@@ -369,7 +396,8 @@ public class SynergyRelicSystem {
         }
 
         if (activeSynergies.contains(Synergy.THORN_BASTION)) {
-            triggerThornsBurst(cx, cy, thornsDamage * 1.6, 175.0, enemies, onHit, new Color(172, 132, 255));
+            triggerThornsBurst(cx, cy, thornsDamage * 1.6, 175.0, enemies, onHit,
+                new Color(172, 132, 255), false);
         }
         return true;
     }
@@ -381,7 +409,8 @@ public class SynergyRelicSystem {
         if (thornsDamage <= 0 || player == null) return;
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
-        triggerThornsBurst(cx, cy, thornsDamage, 135.0, enemies, onHit, new Color(220, 92, 165));
+        triggerThornsBurst(cx, cy, thornsDamage, 135.0, enemies, onHit,
+            new Color(220, 92, 165), false);
     }
 
     /**
@@ -393,22 +422,24 @@ public class SynergyRelicSystem {
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
         double dmg = player.weaponDamage * 0.65;
-        triggerThornsBurst(cx, cy, dmg, 95.0, enemies, onHit, new Color(255, 132, 48));
+        triggerThornsBurst(cx, cy, dmg, 95.0, enemies, onHit,
+            new Color(255, 132, 48), true);
     }
 
     private void triggerThornsBurst(double cx, double cy, double dmg, double radius,
-                                    List<Enemy> enemies, HitCallback onHit, Color color) {
+                                    List<Enemy> enemies, HitCallback onHit, Color color,
+                                    boolean applyBurn) {
         fxRings.add(new PulseRingFx(cx, cy, radius, 0.32, color));
         if (enemies == null || onHit == null) return;
         List<Enemy> snapshot = new ArrayList<>(enemies);
         for (Enemy en : snapshot) {
+            if (en == null || en.hp <= 0) continue;
             double ecx = en.x + en.w / 2.0;
             double ecy = en.y + en.h / 2.0;
             if (Math.hypot(ecx - cx, ecy - cy) <= radius + Math.max(en.w, en.h) * 0.4) {
                 double ang = Math.atan2(ecy - cy, ecx - cx);
                 double knock = (en.type == 3 ? 110 : 250);
-                onHit.onHitEnemy(en, dmg, color, Math.cos(ang) * knock, -160,
-                    activeSynergies.contains(Synergy.EXPLOSIVE_DASH));
+                onHit.onHitEnemy(en, dmg, color, Math.cos(ang) * knock, -160, applyBurn);
             }
         }
     }

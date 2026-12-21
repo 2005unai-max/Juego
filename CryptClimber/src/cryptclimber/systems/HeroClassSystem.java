@@ -9,6 +9,7 @@ import java.awt.Color;
 import java.awt.Font;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
+import java.awt.Stroke;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -16,12 +17,15 @@ import java.io.IOException;
 import java.util.ArrayList;
 import java.util.EnumSet;
 import java.util.List;
+import java.util.Locale;
 import java.util.Properties;
 import java.util.Set;
 
 public class HeroClassSystem {
 
     private static final String CLASS_FILE = "crypt_climber_classes.txt";
+    private static final double MAX_CRIT_CHANCE = 0.85;
+    private static final double MIN_DASH_COOLDOWN = 0.24;
 
     public enum HeroClass {
         KNIGHT(
@@ -194,10 +198,11 @@ public class HeroClassSystem {
             case ROGUE:
                 player.maxHp = Math.max(60, player.maxHp - 15);
                 player.hp = player.maxHp;
-                player.critChance = Math.min(0.85, player.critChance + 0.10);
+                player.critChance = Math.min(MAX_CRIT_CHANCE, player.critChance + 0.10);
                 player.addCritMult(0.15);
                 player.playerSpeed += 35;
-                player.dashMaxCooldown = Math.max(0.30, player.dashMaxCooldown - 0.12);
+                player.dashMaxCooldown = Math.min(player.dashMaxCooldown,
+                    Math.max(MIN_DASH_COOLDOWN, player.dashMaxCooldown - 0.12));
                 break;
             case PYROMANCER:
                 player.maxHp = Math.max(60, player.maxHp - 10);
@@ -207,7 +212,8 @@ public class HeroClassSystem {
                 player.addWeaponDamageBonus(0.08);
                 break;
             case ARCANIST:
-                player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.88);
+                player.attackInterval = Math.min(player.attackInterval,
+                    Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.88));
                 player.maxJumps++;
                 player.boltPierce++;
                 player.runGoldBonus += 0.10;
@@ -250,7 +256,7 @@ public class HeroClassSystem {
     }
 
     /**
-     * Permite que una reliquia o habilidad reactive el escudo del piso.
+     * Permite que una reliquia, oferta del Mercader o habilidad reactive el escudo del piso.
      */
     public void grantFloorShield() {
         floorShieldActive = true;
@@ -258,30 +264,33 @@ public class HeroClassSystem {
     }
 
     /**
-     * Dibuja el aura visual de la clase (escudo del Caballero, chispas ígneas, etc.).
+     * Dibuja el aura visual de la clase (escudo del piso, chispas ígneas, etc.).
      */
     public void drawPlayerAura(Graphics2D g, Player player, double animTime) {
         if (player == null) return;
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
 
-        if (floorShieldActive) {
-            int pulse = (int) (Math.sin(animTime * 6) * 3);
-            int r = 27 + pulse;
-            g.setColor(new Color(selected.accent.getRed(), selected.accent.getGreen(), selected.accent.getBlue(), 45));
-            g.fillOval((int) (cx - r), (int) (cy - r), r * 2, r * 2);
-            g.setColor(new Color(selected.accent.getRed(), selected.accent.getGreen(), selected.accent.getBlue(), 195));
-            g.setStroke(new BasicStroke(2.2f));
-            g.drawOval((int) (cx - r), (int) (cy - r), r * 2, r * 2);
-            g.setStroke(new BasicStroke(1f));
-        } else if (shieldBreakAnim > 0) {
-            float prog = (float) (shieldBreakAnim / 0.45);
-            int r = (int) (26 + (1.0 - prog) * 28);
-            int alpha = (int) (220 * prog);
-            g.setColor(new Color(180, 230, 255, alpha));
-            g.setStroke(new BasicStroke(2.5f));
-            g.drawOval((int) (cx - r), (int) (cy - r), r * 2, r * 2);
-            g.setStroke(new BasicStroke(1f));
+        Stroke oldStroke = g.getStroke();
+        try {
+            if (floorShieldActive) {
+                int pulse = (int) (Math.sin(animTime * 6) * 3);
+                int r = 27 + pulse;
+                g.setColor(new Color(selected.accent.getRed(), selected.accent.getGreen(), selected.accent.getBlue(), 45));
+                g.fillOval((int) (cx - r), (int) (cy - r), r * 2, r * 2);
+                g.setColor(new Color(selected.accent.getRed(), selected.accent.getGreen(), selected.accent.getBlue(), 195));
+                g.setStroke(new BasicStroke(2.2f));
+                g.drawOval((int) (cx - r), (int) (cy - r), r * 2, r * 2);
+            } else if (shieldBreakAnim > 0) {
+                float prog = (float) (shieldBreakAnim / 0.45);
+                int r = (int) (26 + (1.0 - prog) * 28);
+                int alpha = (int) (220 * prog);
+                g.setColor(new Color(180, 230, 255, alpha));
+                g.setStroke(new BasicStroke(2.5f));
+                g.drawOval((int) (cx - r), (int) (cy - r), r * 2, r * 2);
+            }
+        } finally {
+            g.setStroke(oldStroke);
         }
 
         // Partículas sutiles orbitales propias de cada clase
@@ -298,8 +307,14 @@ public class HeroClassSystem {
     }
 
     public void drawClassHudBadge(Graphics2D g, int x, int y) {
-        int w = (selected == HeroClass.KNIGHT) ? 168 : 112;
+        g.setFont(new Font("Monospaced", Font.BOLD, 11));
+        String label = selected.displayName.toUpperCase(Locale.ROOT);
+        if (selected == HeroClass.KNIGHT || floorShieldActive) {
+            label += floorShieldActive ? " • ESC" : " • ---";
+        }
+        int w = Math.max(112, 24 + g.getFontMetrics().stringWidth(label) + 12);
         int h = 24;
+
         g.setColor(new Color(20, 18, 32, 215));
         g.fillRoundRect(x, y, w, h, 7, 7);
         g.setColor(selected.accent);
@@ -307,12 +322,7 @@ public class HeroClassSystem {
 
         drawClassEmblem(g, selected, x + 4, y + 4, 16);
 
-        g.setFont(new Font("Monospaced", Font.BOLD, 11));
         g.setColor(Color.WHITE);
-        String label = selected.displayName.toUpperCase();
-        if (selected == HeroClass.KNIGHT) {
-            label += floorShieldActive ? " • ESC" : " • ---";
-        }
         g.drawString(label, x + 24, y + 16);
     }
 

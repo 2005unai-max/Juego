@@ -82,9 +82,9 @@ public class Player {
     }
 
     public void resetForRun(SaveData save, String weaponKey) {
-        maxHp = 100 + save.lvlHp * 20;
+        maxHp = 100 + save.lvlHp * 12;
         hp = maxHp;
-        hpRegen = 0.5 + save.lvlRegen * 0.25;
+        hpRegen = 0.5 + save.lvlRegen * 0.15;
 
         weaponLevel = 1;
         weaponForgeCount = 0;
@@ -190,7 +190,7 @@ public class Player {
     }
 
     public int getForgeCost() {
-        return 45 + weaponForgeCount * 35;
+        return 55 + weaponForgeCount * 45;
     }
 
     public UpgradeSummary upgradeWeaponLevel(WeaponType weapon, int levels) {

@@ -82,6 +82,7 @@ public class SaveData {
         String key = normalizeWeaponKey(weaponKey);
         ensureWeaponEntry(key);
         activeWeaponKey = key;
+        selectedWeapon = toWeaponType(key);
         syncActiveWeaponFields();
     }
 
@@ -140,6 +141,9 @@ public class SaveData {
                 levels[2] = clampLvl(pCrit != null ? parseIntSafe(pCrit, legacyCrit) : legacyCrit);
             }
             ensureWeaponEntry(activeWeaponKey);
+            if (isLegacyWeaponKey(activeWeaponKey)) {
+                selectedWeapon = toWeaponType(activeWeaponKey);
+            }
             syncActiveWeaponFields();
 
             heroFemale          = Boolean.parseBoolean(p.getProperty("heroFemale", "false"));
@@ -215,8 +219,14 @@ public class SaveData {
     }
 
     public boolean setWeapon(WeaponType w) {
-        if (selectedWeapon != w) {
+        if (w == null) return false;
+        boolean typeMismatch = isLegacyWeaponKey(activeWeaponKey) && toWeaponType(activeWeaponKey) != w;
+        if (selectedWeapon != w || typeMismatch) {
             selectedWeapon = w;
+            if (typeMismatch) {
+                activeWeaponKey = (w == WeaponType.RANGED) ? "CROSSBOW" : "SWORD";
+                syncActiveWeaponFields();
+            }
             save();
             return true;
         }
@@ -296,11 +306,11 @@ public class SaveData {
         switch (idx) {
             case 0:
                 lvlHp++;
-                msg = "¡Vitalidad mejorada (+20 HP máx)!";
+                msg = "¡Vitalidad mejorada (+12 HP máx)!";
                 break;
             case 1:
                 lvlRegen++;
-                msg = "¡Regeneración mejorada (+0.25 HP/s)!";
+                msg = "¡Regeneración mejorada (+0.15 HP/s)!";
                 break;
             case 2:
                 wLvls[0]++;
@@ -323,7 +333,7 @@ public class SaveData {
                 break;
             case 6:
                 lvlGold++;
-                msg = "¡Codicia mejorada (+15% oro)!";
+                msg = "¡Codicia mejorada (+10% oro)!";
                 break;
         }
         save();
@@ -335,6 +345,14 @@ public class SaveData {
         lvlDmg = lvls[0];
         lvlRange = lvls[1];
         lvlCrit = lvls[2];
+    }
+
+    private static boolean isLegacyWeaponKey(String normalizedKey) {
+        return "SWORD".equals(normalizedKey) || "CROSSBOW".equals(normalizedKey);
+    }
+
+    private static WeaponType toWeaponType(String normalizedKey) {
+        return "CROSSBOW".equals(normalizedKey) ? WeaponType.RANGED : WeaponType.SWORD;
     }
 
     private int[] ensureWeaponEntry(String normalizedKey) {

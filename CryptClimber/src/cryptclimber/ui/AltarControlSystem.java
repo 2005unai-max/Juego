@@ -10,6 +10,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Rectangle;
+import java.awt.Stroke;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
 import java.util.Collections;
@@ -101,7 +102,12 @@ public class AltarControlSystem {
         this.banishMode = false;
         this.rerollHovered = false;
         this.banishHovered = false;
+        clearStatus();
+    }
+
+    public void clearStatus() {
         this.statusMsg = "";
+        this.statusColor = Color.WHITE;
         this.statusTimer = 0.0;
     }
 
@@ -109,25 +115,17 @@ public class AltarControlSystem {
         if (count > 0) this.freeRerolls += count;
     }
 
-    /**
-     * Reinicia el contador de rerolls del altar actual y abre la elección filtrando vetadas.
-     */
     public List<Relic> openAltar(int floor, boolean bossFloor, Player player,
                                  SaveData save, Random rand, ChoiceGenerator generator) {
         this.currentFloor = Math.max(1, floor);
         this.currentBossFloor = bossFloor;
         this.rerollsUsedThisFloor = 0;
         this.banishMode = false;
-        this.statusMsg = "";
-        this.statusTimer = 0.0;
+        clearStatus();
 
         return generateFilteredChoices(currentFloor, currentBossFloor, player, save, rand, generator, null);
     }
 
-    /**
-     * Genera hasta 3 reliquias únicas evitando las reliquias vetadas durante la partida
-     * y (cuando es posible) las mostradas justo antes de un reroll.
-     */
     public List<Relic> generateFilteredChoices(int floor, boolean bossFloor, Player player,
                                                SaveData save, Random rand, ChoiceGenerator generator,
                                                Set<String> softAvoid) {
@@ -137,7 +135,6 @@ public class AltarControlSystem {
         Random safeRand = (rand != null) ? rand : new Random();
         Set<String> pickedNames = new HashSet<>();
 
-        // Primera pasada: evita vetadas y evita repetir las cartas anteriores del reroll
         int maxAttempts = 10;
         for (int attempt = 0; attempt < maxAttempts && result.size() < TARGET_CHOICE_COUNT; attempt++) {
             List<Relic> batch = generator.generate(floor, bossFloor, player, save, safeRand);
@@ -153,12 +150,13 @@ public class AltarControlSystem {
             }
         }
 
-        // Respaldo de seguridad si hay muy pocas reliquias disponibles sin vetar
         if (result.isEmpty()) {
             List<Relic> fallback = generator.generate(floor, bossFloor, player, save, safeRand);
             if (fallback != null) {
                 for (Relic r : fallback) {
-                    if (r != null) result.add(r);
+                    if (r != null && (r.name == null || pickedNames.add(r.name))) {
+                        result.add(r);
+                    }
                     if (result.size() >= TARGET_CHOICE_COUNT) break;
                 }
             }
@@ -183,10 +181,6 @@ public class AltarControlSystem {
         banishHovered = banishBtn.contains(mx, my);
     }
 
-    /**
-     * Procesa clics sobre los botones de Reroll o Veto (no sobre las cartas en sí;
-     * para vetar una carta al hacer clic mientras isBanishMode() es true, llama a tryBanishSlot).
-     */
     public AltarAction handleButtonClick(int mx, int my, int availableGold,
                                          List<Relic> currentChoices, Player player,
                                          SaveData save, Random rand, ChoiceGenerator generator) {
@@ -199,10 +193,6 @@ public class AltarControlSystem {
         return AltarAction.none(false);
     }
 
-    /**
-     * Procesa teclas [R] (reroll), [B]/[V] (activar/cancelar veto), [ESC] (cancelar veto)
-     * y [1-3] si el modo veto está activo.
-     */
     public AltarAction handleKeyPress(int keyCode, int availableGold,
                                       List<Relic> currentChoices, Player player,
                                       SaveData save, Random rand, ChoiceGenerator generator) {
@@ -232,7 +222,7 @@ public class AltarControlSystem {
         boolean usedFree = (freeRerolls > 0);
 
         if (!usedFree && availableGold < cost) {
-            showStatus("¡Oro insuficiente para reroll! (" + cost + "g)", new Color(255, 98, 108));
+            showStatus("¡Oro insuficiente para reroll! (" + cost + "G)", new Color(255, 98, 108));
             return AltarAction.none(true);
         }
 
@@ -260,7 +250,7 @@ public class AltarControlSystem {
         } else {
             spent = cost;
             rerollsUsedThisFloor++;
-            showStatus("¡Altar renovado! (-" + spent + "g)", new Color(255, 214, 96));
+            showStatus("¡Altar renovado! (-" + spent + "G)", new Color(255, 214, 96));
         }
 
         return new AltarAction(ActionType.REROLL, true, spent, null, fresh);
@@ -280,10 +270,6 @@ public class AltarControlSystem {
         return new AltarAction(ActionType.TOGGLE_BANISH, true, 0, null, null);
     }
 
-    /**
-     * Veta permanentemente la reliquia de la ranura indicada para esta partida
-     * y la sustituye al instante por otra reliquia distinta no vetada.
-     */
     public AltarAction tryBanishSlot(int slotIdx, List<Relic> currentChoices, Player player,
                                      SaveData save, Random rand, ChoiceGenerator generator) {
         if (!banishMode || getBanishesRemaining() <= 0) return AltarAction.none(false);
@@ -309,11 +295,14 @@ public class AltarControlSystem {
         Relic replacement = findSingleReplacement(avoid, player, save, rand, generator);
         if (replacement != null) {
             updated.set(slotIdx, replacement);
+            showStatus("VETADA: " + target.name + " (no saldrá más este run)", new Color(255, 118, 148));
         } else if (updated.size() > 1) {
             updated.remove(slotIdx);
+            showStatus("VETADA: " + target.name + " (no saldrá más este run)", new Color(255, 118, 148));
+        } else {
+            showStatus("VETADA: " + target.name + " (sin reemplazo; última carta disponible)", new Color(255, 196, 118));
         }
 
-        showStatus("VETADA: " + target.name + " (no saldrá más este run)", new Color(255, 118, 148));
         return new AltarAction(ActionType.BANISH_CARD, true, 0, target.name, updated);
     }
 
@@ -335,22 +324,28 @@ public class AltarControlSystem {
         return null;
     }
 
+    public boolean hasActiveNotice() {
+        return banishMode || (statusTimer > 0 && statusMsg != null && !statusMsg.isEmpty());
+    }
+
     public void renderControls(Graphics2D g, int availableGold, double animTime) {
         int cost = getCurrentRerollCost();
         boolean isFree = (freeRerolls > 0);
         boolean canAfford = isFree || (availableGold >= cost);
         int leftBanishes = getBanishesRemaining();
 
-        // Aviso flotante sobre los botones cuando el modo veto está armado o hay feedback
-        if (statusTimer > 0 && !statusMsg.isEmpty()) {
+        // Aviso flotante en el mismo hueco (y = 488) que shrineFeedback en GameRenderer
+        if (statusTimer > 0 && statusMsg != null && !statusMsg.isEmpty()) {
             g.setFont(new Font("Monospaced", Font.BOLD, 13));
-            drawCentered(g, statusMsg, WIDTH / 2, 496, statusColor);
+            drawCentered(g, fitText(g.getFontMetrics(), statusMsg, WIDTH - 40), WIDTH / 2, 488, statusColor);
         } else if (banishMode) {
             int pulse = (int) (Math.abs(Math.sin(animTime * 8)) * 45);
             g.setFont(new Font("Monospaced", Font.BOLD, 13));
             drawCentered(g, "SELECCIONA UNA CARTA PARA VETARLA PERMANENTEMENTE",
-                WIDTH / 2, 496, new Color(255, Math.min(255, 105 + pulse), 130));
+                WIDTH / 2, 488, new Color(255, Math.min(255, 105 + pulse), 130));
         }
+
+        Stroke oldStroke = g.getStroke();
 
         // Botón Reroll [R]
         Color rerollAccent = isFree
@@ -358,16 +353,21 @@ public class AltarControlSystem {
             : (canAfford ? new Color(255, 204, 78) : new Color(210, 82, 96));
         g.setColor(rerollHovered ? new Color(46, 38, 66, 245) : new Color(26, 22, 40, 232));
         g.fillRoundRect(rerollBtn.x, rerollBtn.y, rerollBtn.width, rerollBtn.height, 10, 10);
-        g.setColor(rerollHovered ? rerollAccent : new Color(rerollAccent.getRed(), rerollAccent.getGreen(), rerollAccent.getBlue(), 180));
-        g.setStroke(new BasicStroke(rerollHovered ? 2.6f : 1.7f));
-        g.drawRoundRect(rerollBtn.x, rerollBtn.y, rerollBtn.width, rerollBtn.height, 10, 10);
-        g.setStroke(new BasicStroke(1f));
+        try {
+            g.setColor(rerollHovered ? rerollAccent : new Color(rerollAccent.getRed(), rerollAccent.getGreen(), rerollAccent.getBlue(), 180));
+            g.setStroke(new BasicStroke(rerollHovered ? 2.6f : 1.7f));
+            g.drawRoundRect(rerollBtn.x, rerollBtn.y, rerollBtn.width, rerollBtn.height, 10, 10);
+        } finally {
+            g.setStroke(oldStroke);
+        }
 
         String rLabel = isFree
             ? ("REROLL [R] • GRATIS (" + freeRerolls + ")")
-            : ("REROLL [R] • " + cost + "g");
+            : ("REROLL [R] • " + cost + "G");
         g.setFont(new Font("Monospaced", Font.BOLD, 12));
-        drawCentered(g, rLabel, rerollBtn.x + rerollBtn.width / 2, rerollBtn.y + 26, rerollAccent);
+        FontMetrics rFm = g.getFontMetrics();
+        int rBaseY = rerollBtn.y + (rerollBtn.height - rFm.getHeight()) / 2 + rFm.getAscent();
+        drawCentered(g, fitText(rFm, rLabel, rerollBtn.width - 14), rerollBtn.x + rerollBtn.width / 2, rBaseY, rerollAccent);
 
         // Botón Veto [B]
         Color banishAccent = (leftBanishes <= 0)
@@ -378,20 +378,25 @@ public class AltarControlSystem {
             : (banishHovered ? new Color(46, 30, 58, 245) : new Color(26, 22, 40, 232));
         g.setColor(banishBg);
         g.fillRoundRect(banishBtn.x, banishBtn.y, banishBtn.width, banishBtn.height, 10, 10);
-        g.setColor(banishHovered || banishMode ? banishAccent
-            : new Color(banishAccent.getRed(), banishAccent.getGreen(), banishAccent.getBlue(), 180));
-        g.setStroke(new BasicStroke(banishMode || banishHovered ? 2.6f : 1.7f));
-        g.drawRoundRect(banishBtn.x, banishBtn.y, banishBtn.width, banishBtn.height, 10, 10);
-        g.setStroke(new BasicStroke(1f));
+        try {
+            g.setColor(banishHovered || banishMode ? banishAccent
+                : new Color(banishAccent.getRed(), banishAccent.getGreen(), banishAccent.getBlue(), 180));
+            g.setStroke(new BasicStroke(banishMode || banishHovered ? 2.6f : 1.7f));
+            g.drawRoundRect(banishBtn.x, banishBtn.y, banishBtn.width, banishBtn.height, 10, 10);
+        } finally {
+            g.setStroke(oldStroke);
+        }
 
         String bLabel = banishMode
             ? "CANCELAR VETO [B]"
             : ("VETAR [B] • " + leftBanishes + "/" + maxBanishes);
-        drawCentered(g, bLabel, banishBtn.x + banishBtn.width / 2, banishBtn.y + 26, banishAccent);
+        FontMetrics bFm = g.getFontMetrics();
+        int bBaseY = banishBtn.y + (banishBtn.height - bFm.getHeight()) / 2 + bFm.getAscent();
+        drawCentered(g, fitText(bFm, bLabel, banishBtn.width - 14), banishBtn.x + banishBtn.width / 2, bBaseY, banishAccent);
 
-        // Resumen compacto de oro y reliquias vetadas
+        // Resumen compacto bajo los botones (sin solapar reroll/vetar ni la línea de ayuda en y = 631)
         g.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        String info = "Oro de partida: " + availableGold + "g";
+        String info = "Oro de partida: " + availableGold + "G";
         if (!banishedNames.isEmpty()) {
             StringBuilder sb = new StringBuilder("   •   Vetadas: ");
             int count = 0;
@@ -406,20 +411,21 @@ public class AltarControlSystem {
             }
             info += sb.toString();
         }
-        drawCentered(g, info, WIDTH / 2, 580, new Color(205, 198, 224));
+        drawCentered(g, fitText(g.getFontMetrics(), info, WIDTH - 36), WIDTH / 2, 611, new Color(205, 198, 224));
     }
 
-    /**
-     * Dibuja un marco rojo pulsante alrededor de cada carta mientras el modo veto está activo.
-     */
     public void drawBanishCardOverlay(Graphics2D g, Rectangle cardRect, double animTime) {
         if (!banishMode || cardRect == null) return;
-        int pulse = 135 + (int) (Math.abs(Math.sin(animTime * 9)) * 115);
-        g.setColor(new Color(255, 68, 102, Math.min(255, pulse)));
-        g.setStroke(new BasicStroke(3.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
-            1f, new float[]{9f, 5f}, (float) (animTime * 28)));
-        g.drawRoundRect(cardRect.x - 4, cardRect.y - 4, cardRect.width + 8, cardRect.height + 8, 16, 16);
-        g.setStroke(new BasicStroke(1f));
+        Stroke oldStroke = g.getStroke();
+        try {
+            int pulse = 135 + (int) (Math.abs(Math.sin(animTime * 9)) * 115);
+            g.setColor(new Color(255, 68, 102, Math.min(255, pulse)));
+            g.setStroke(new BasicStroke(3.2f, BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND,
+                1f, new float[]{9f, 5f}, (float) (animTime * 28)));
+            g.drawRoundRect(cardRect.x - 4, cardRect.y - 4, cardRect.width + 8, cardRect.height + 8, 16, 16);
+        } finally {
+            g.setStroke(oldStroke);
+        }
 
         String tag = "VETAR";
         g.setFont(new Font("Monospaced", Font.BOLD, 11));
@@ -440,12 +446,26 @@ public class AltarControlSystem {
     }
 
     private void drawCentered(Graphics2D g, String text, int cx, int y, Color col) {
+        if (text == null || text.isEmpty()) return;
         FontMetrics fm = g.getFontMetrics();
         int x = cx - fm.stringWidth(text) / 2;
         g.setColor(Color.BLACK);
         g.drawString(text, x + 1, y + 1);
         g.setColor(col);
         g.drawString(text, x, y);
+    }
+
+    private static String fitText(FontMetrics fm, String text, int maxWidth) {
+        if (text == null || text.isEmpty() || maxWidth <= 0) return "";
+        if (fm.stringWidth(text) <= maxWidth) return text;
+        final String ellipsis = "...";
+        int ellW = fm.stringWidth(ellipsis);
+        if (ellW >= maxWidth) return "";
+        int end = text.length();
+        while (end > 0 && fm.stringWidth(text.substring(0, end)) + ellW > maxWidth) {
+            end--;
+        }
+        return text.substring(0, end) + ellipsis;
     }
 
     public boolean isBanishMode() { return banishMode; }

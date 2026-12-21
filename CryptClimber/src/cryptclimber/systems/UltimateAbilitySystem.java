@@ -1,5 +1,7 @@
 package cryptclimber.systems;
 
+import static cryptclimber.config.GameConfig.HEIGHT;
+import static cryptclimber.config.GameConfig.WIDTH;
 import cryptclimber.config.SettingsManager.UltimateChargeMode;
 import cryptclimber.model.Effects.FloatingText;
 import cryptclimber.model.Enemy;
@@ -16,7 +18,8 @@ import java.awt.Graphics2D;
 import java.awt.Polygon;
 import java.awt.Stroke;
 import java.util.ArrayList;
-import java.util.HashSet;
+import java.util.Collections;
+import java.util.IdentityHashMap;
 import java.util.Iterator;
 import java.util.List;
 import java.util.Locale;
@@ -25,13 +28,19 @@ import java.util.Set;
 public class UltimateAbilitySystem {
 
     public static final double MAX_CHARGE = 100.0;
+    // Alineados con SynergyRelicSystem (MAX_ULT_CHARGE_BONUS = 1.25, MAX_ULT_POWER_BONUS = 1.00)
     private static final double MAX_CHARGE_RATE_MULT = 2.25;
     private static final double MAX_POWER_MULT = 2.00;
 
-    // Ajustes de ritmo para los modos excluyentes (pon 8.0 / 25.0 / 1.0 si no quieres compensación)
-    private static final double KILLS_ONLY_NORMAL_CHARGE = 12.5;
-    private static final double KILLS_ONLY_BOSS_CHARGE = 40.0;
-    private static final double DAMAGE_ONLY_CHARGE_MULT = 1.45;
+    // Escalado del coste de la Ultimate (base 100.0, tope 280.0)
+    private static final double COST_PER_FLOOR = 8.0;
+    private static final double COST_PER_WEAPON_LEVEL = 6.0;
+    private static final double MAX_REQUIRED_CHARGE = 280.0;
+
+    // Ajustes de ritmo más lentos para los modos excluyentes
+    private static final double KILLS_ONLY_NORMAL_CHARGE = 8.5;
+    private static final double KILLS_ONLY_BOSS_CHARGE = 28.0;
+    private static final double DAMAGE_ONLY_CHARGE_MULT = 1.10;
 
     private static class ShockwaveFx {
         final double cx, cy, startR, maxR, maxLife;
@@ -71,6 +80,12 @@ public class UltimateAbilitySystem {
     }
 
     private double charge = 0.0;
+    private double requiredCharge = MAX_CHARGE;
+    private int currentFloor = 1;
+    private int currentWeaponLevel = 1;
+    private boolean scaleByFloor = true;
+    private boolean scaleByWeaponLevel = true;
+
     private double chargeRateMult = 1.0;
     private double powerMult = 1.0;
     private double timeSlowTimer = 0.0;
@@ -84,6 +99,9 @@ public class UltimateAbilitySystem {
 
     public void resetForRun() {
         charge = 0.0;
+        currentFloor = 1;
+        currentWeaponLevel = 1;
+        requiredCharge = MAX_CHARGE;
         chargeRateMult = 1.0;
         powerMult = 1.0;
         timeSlowTimer = 0.0;
@@ -102,6 +120,40 @@ public class UltimateAbilitySystem {
         return chargeMode;
     }
 
+    /**
+     * Configura qué factores aumentan el coste de la Ultimate.
+     * Por defecto ambos están activos (piso + nivel del arma).
+     */
+    public void setCostScaleMode(boolean scaleByFloor, boolean scaleByWeaponLevel) {
+        this.scaleByFloor = scaleByFloor;
+        this.scaleByWeaponLevel = scaleByWeaponLevel;
+        recalculateRequiredCharge();
+    }
+
+    /**
+     * Actualiza el piso actual y el nivel de arma para recalcular el coste necesario.
+     * Conserva la carga acumulada sin perder progreso.
+     */
+    public void setScaling(int floor, int weaponLevel) {
+        this.currentFloor = Math.max(1, floor);
+        this.currentWeaponLevel = Math.max(1, weaponLevel);
+        recalculateRequiredCharge();
+    }
+
+    private void recalculateRequiredCharge() {
+        double cost = MAX_CHARGE;
+        if (scaleByFloor) {
+            cost += (currentFloor - 1) * COST_PER_FLOOR;
+        }
+        if (scaleByWeaponLevel) {
+            cost += (currentWeaponLevel - 1) * COST_PER_WEAPON_LEVEL;
+        }
+        this.requiredCharge = Math.max(MAX_CHARGE, Math.min(MAX_REQUIRED_CHARGE, cost));
+        if (this.charge > this.requiredCharge) {
+            this.charge = this.requiredCharge;
+        }
+    }
+
     public void setChargeRateMult(double mult) {
         this.chargeRateMult = Math.max(0.5, Math.min(MAX_CHARGE_RATE_MULT, mult));
     }
@@ -111,8 +163,15 @@ public class UltimateAbilitySystem {
     }
 
     public void addCharge(double rawAmount) {
-        if (castingUltimate || rawAmount <= 0 || charge >= MAX_CHARGE) return;
-        charge = Math.min(MAX_CHARGE, charge + rawAmount * chargeRateMult);
+        if (castingUltimate || rawAmount <= 0 || isReady()) return;
+        charge = Math.min(requiredCharge, charge + rawAmount * chargeRateMult);
+    }
+
+    /**
+     * Carga la habilidad definitiva directamente al 100% (p. ej. Frasco de Éter del Mercader).
+     */
+    public void fillCharge() {
+        charge = requiredCharge;
     }
 
     /**
@@ -124,10 +183,10 @@ public class UltimateAbilitySystem {
         double safeMax = Math.max(1.0, enemyMaxHp);
         double frac = Math.min(1.0, damageDealt / safeMax);
         double gain = isBoss
-            ? Math.max(0.6, Math.min(6.0, frac * 45.0))
-            : Math.max(0.8, Math.min(5.0, frac * 6.5));
+            ? Math.max(0.4, Math.min(4.0, frac * 30.0))
+            : Math.max(0.5, Math.min(3.4, frac * 4.5));
         if (isCrit) {
-            gain *= 1.25;
+            gain *= 1.15;
         }
         if (chargeMode == UltimateChargeMode.DAMAGE_ONLY) {
             gain *= DAMAGE_ONLY_CHARGE_MULT;
@@ -141,7 +200,7 @@ public class UltimateAbilitySystem {
      */
     public void onEnemyHit(boolean isCrit) {
         if (chargeMode == UltimateChargeMode.KILLS_ONLY) return;
-        double gain = isCrit ? 3.2 : 1.8;
+        double gain = isCrit ? 2.1 : 1.2;
         if (chargeMode == UltimateChargeMode.DAMAGE_ONLY) {
             gain *= DAMAGE_ONLY_CHARGE_MULT;
         }
@@ -156,7 +215,7 @@ public class UltimateAbilitySystem {
         if (chargeMode == UltimateChargeMode.KILLS_ONLY) {
             addCharge(isBoss ? KILLS_ONLY_BOSS_CHARGE : KILLS_ONLY_NORMAL_CHARGE);
         } else {
-            addCharge(isBoss ? 25.0 : 8.0);
+            addCharge(isBoss ? 18.0 : 5.5);
         }
     }
 
@@ -243,6 +302,7 @@ public class UltimateAbilitySystem {
         clearEnemyOrbsInRadius(cx, cy, radius * 0.90, enemyOrbs);
 
         for (Enemy en : enemies) {
+            if (en == null || en.hp <= 0) continue;
             double ecx = en.x + en.w / 2.0;
             double ecy = en.y + en.h / 2.0;
             double dist = Math.hypot(ecx - cx, ecy - cy);
@@ -292,8 +352,8 @@ public class UltimateAbilitySystem {
         }
 
         shockwaves.add(new ShockwaveFx(cx, cy, 10, 76, 0.28, col, false));
+        if (timeSlowTimer <= 0 || 0.70 < timeSlowFactor) timeSlowFactor = 0.70;
         timeSlowTimer = Math.max(timeSlowTimer, 0.65);
-        timeSlowFactor = 0.70;
 
         if (texts != null) {
             texts.add(new FloatingText(player.px - 44, player.py - 28,
@@ -308,7 +368,7 @@ public class UltimateAbilitySystem {
         double[] offsets = {0.0, 0.22, -0.22, 0.48, -0.48};
         double dmg = player.weaponDamage * 1.85 * powerMult;
         double baseLen = Math.max(340.0, Math.min(500.0, player.swordRange * 1.9));
-        Set<Enemy> hitEnemies = new HashSet<>();
+        Set<Enemy> hitEnemies = Collections.newSetFromMap(new IdentityHashMap<>());
 
         for (int i = 0; i < offsets.length; i++) {
             double ang = aimAngle + offsets[i];
@@ -320,7 +380,7 @@ public class UltimateAbilitySystem {
             double ey = cy + Math.sin(ang) * len;
 
             for (Enemy en : enemies) {
-                if (hitEnemies.contains(en)) continue;
+                if (en == null || en.hp <= 0 || hitEnemies.contains(en)) continue;
                 double ecx = en.x + en.w / 2.0;
                 double ecy = en.y + en.h / 2.0;
                 if (distancePointToSegment(ecx, ecy, cx, cy, ex, ey) <= width + Math.max(en.w, en.h) * 0.42) {
@@ -337,6 +397,7 @@ public class UltimateAbilitySystem {
                 Iterator<EnemyOrb> oit = enemyOrbs.iterator();
                 while (oit.hasNext()) {
                     EnemyOrb eo = oit.next();
+                    if (eo == null) continue;
                     if (distancePointToSegment(eo.x, eo.y, cx, cy, ex, ey) <= width + 10) {
                         oit.remove();
                     }
@@ -361,10 +422,11 @@ public class UltimateAbilitySystem {
         shockwaves.add(new ShockwaveFx(cx, cy, 8, radius * 0.65, 0.40, new Color(120, 235, 255), false));
         clearEnemyOrbsInRadius(cx, cy, radius * 1.25, enemyOrbs);
 
-        timeSlowTimer = 2.1;
-        timeSlowFactor = 0.50;
+        if (timeSlowTimer <= 0 || 0.50 < timeSlowFactor) timeSlowFactor = 0.50;
+        timeSlowTimer = Math.max(timeSlowTimer, 2.1);
 
         for (Enemy en : enemies) {
+            if (en == null || en.hp <= 0) continue;
             double ecx = en.x + en.w / 2.0;
             double ecy = en.y + en.h / 2.0;
             if (Math.hypot(ecx - cx, ecy - cy) <= radius) {
@@ -384,7 +446,7 @@ public class UltimateAbilitySystem {
 
     private void clearEnemyOrbsInRadius(double cx, double cy, double radius, List<EnemyOrb> enemyOrbs) {
         if (enemyOrbs == null) return;
-        enemyOrbs.removeIf(o -> Math.hypot(o.x - cx, o.y - cy) <= radius);
+        enemyOrbs.removeIf(o -> o != null && Math.hypot(o.x - cx, o.y - cy) <= radius);
     }
 
     public void drawEffects(Graphics2D g, double animTime) {
@@ -439,7 +501,7 @@ public class UltimateAbilitySystem {
         if (timeSlowTimer > 0) {
             int pulse = (int) (Math.sin(animTime * 9) * 8);
             g.setColor(new Color(95, 165, 255, Math.max(10, 26 + pulse)));
-            g.fillRect(0, 0, 1000, 640);
+            g.fillRect(0, 0, WIDTH, HEIGHT);
         }
     }
 
@@ -454,7 +516,7 @@ public class UltimateAbilitySystem {
         g.setColor(new Color(30, 24, 48));
         g.fillRect(x, y, w, h);
 
-        double ratio = Math.max(0.0, Math.min(1.0, charge / MAX_CHARGE));
+        double ratio = getChargeRatio();
         if (ready) {
             int pulse = (int) (Math.sin(animTime * 10) * 28);
             Color glow = new Color(
@@ -470,7 +532,8 @@ public class UltimateAbilitySystem {
 
         g.setFont(new Font("Monospaced", Font.BOLD, 11));
         FontMetrics fm = g.getFontMetrics();
-        String label = ready ? "[E] ¡ULT!" : String.format(Locale.US, "ULT %d%%", (int) Math.floor(charge));
+        int pct = Math.min(99, (int) Math.floor(ratio * 100.0));
+        String label = ready ? "[E] ¡ULT!" : String.format(Locale.US, "ULT %d%%", pct);
         g.setColor(Color.BLACK);
         g.drawString(label, x + (w - fm.stringWidth(label)) / 2 + 1, y + 16);
         g.setColor(Color.WHITE);
@@ -497,8 +560,18 @@ public class UltimateAbilitySystem {
         }
     }
 
-    public boolean isReady() { return charge >= MAX_CHARGE; }
+    public boolean isReady() { return charge >= requiredCharge - 1e-6; }
     public double getCharge() { return charge; }
+    public double getRequiredCharge() { return requiredCharge; }
+    public double getChargeRatio() { return Math.max(0.0, Math.min(1.0, charge / Math.max(1.0, requiredCharge))); }
+    public double getChargeRateMult() { return chargeRateMult; }
+    public double getPowerMult() { return powerMult; }
+    public int getCurrentFloor() { return currentFloor; }
+    public int getCurrentWeaponLevel() { return currentWeaponLevel; }
+    public String getCostText() {
+        return String.format(Locale.US, "%d / %d carga",
+            (int) Math.floor(charge), (int) Math.round(requiredCharge));
+    }
     public double getEnemyTimeScale() { return timeSlowTimer > 0 ? timeSlowFactor : 1.0; }
     public boolean isTimeSlowActive() { return timeSlowTimer > 0; }
     public int getTimesUsed() { return timesUsed; }

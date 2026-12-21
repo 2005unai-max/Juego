@@ -195,9 +195,30 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         settingsOverlay.setOnSettingsChanged(this::applySettings);
 
         roomCallbacks.onForgeWeapon = () -> {
+            if (player.weaponLevel >= MAX_WEAPON_LEVEL) {
+                double prevDmg = player.weaponDamage;
+                player.addWeaponDamageBonus(0.18);
+                if (player.weaponDamage > prevDmg + 0.01) {
+                    playSfx("upgrade");
+                    texts.add(new FloatingText(player.px - 24, player.py - 28,
+                        "ARMA MÁX: +18% bono daño", new Color(255, 214, 96), 1.4));
+                } else {
+                    player.maxHp += 15;
+                    player.hp = Math.min(player.maxHp, player.hp + 15);
+                    playSfx("potion");
+                    texts.add(new FloatingText(player.px - 24, player.py - 28,
+                        "ARMA Y DAÑO MÁX: +15 HP máx", new Color(90, 255, 145), 1.4));
+                }
+                return;
+            }
             player.weaponForgeCount++;
-            weaponSystem.upgradeWeaponLevel(player, save, 1);
+            Player.UpgradeSummary sum = weaponSystem.upgradeWeaponLevel(player, save, 1);
+            ultimate.setScaling(floor, player.weaponLevel);
             playSfx("forge");
+            String fullName = weaponSystem.getWeaponFullName(player)
+                + (player.weaponLevel >= MAX_WEAPON_LEVEL ? " [MÁX]" : "");
+            texts.add(new FloatingText(player.px - 24, player.py - 28,
+                "¡" + fullName + "!", sum.after.color, 1.4));
         };
         roomCallbacks.onMysteryRelic = () -> {
             List<Relic> pool = altarControl.generateFilteredChoices(
@@ -214,12 +235,26 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             if (best != null) {
                 best.apply.run();
                 player.activeRelics.add(new Relic.Badge(best.name, best.color, best.rarity));
+                ultimate.setScaling(floor, player.weaponLevel);
                 List<SynergyRelicSystem.Synergy> unlockedSyns =
                     synergies.checkAndActivateSynergies(player, ultimate, texts);
+                synergies.syncUltimateModifiers(ultimate);
                 playSfx((best.isWeaponCard || !unlockedSyns.isEmpty()) ? "forge" : "upgrade");
                 texts.add(new FloatingText(player.px - 24, player.py - 28,
                     "¡" + best.name + "!", best.rarity.color, 1.4));
             }
+        };
+        roomCallbacks.onGrantFloorShield = () -> {
+            heroClass.grantFloorShield();
+            playSfx("select");
+            texts.add(new FloatingText(player.px - 24, player.py - 28,
+                "¡ESCUDO DEL PISO ACTIVO!", new Color(115, 195, 255), 1.4));
+        };
+        roomCallbacks.onFillUltimate = () -> {
+            ultimate.fillCharge();
+            playSfx("forge");
+            texts.add(new FloatingText(player.px - 24, player.py - 28,
+                "¡ULTIMATE AL 100%!", new Color(196, 118, 255), 1.4));
         };
 
         timer = new Timer(settings.getFrameDelayMs(), this);
@@ -229,6 +264,51 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     private void applySettings() {
         timer.setDelay(settings.getFrameDelayMs());
         ultimate.setChargeMode(settings.getUltimateChargeMode());
+    }
+
+    void refreshBuildExtras() {
+        buildExtras.clear();
+
+        buildExtras.weaponFullName = weaponSystem.getWeaponFullName(player);
+        switch (weaponSystem.getSelected()) {
+            case SPEAR:
+                buildExtras.weaponDetail = String.format(Locale.US, "Lanza (alcance %.0f px)",
+                    weaponSystem.getSpearLength(player, save));
+                break;
+            case ORBS:
+                buildExtras.weaponDetail = String.format(Locale.US, "Orbes (%d orbes • radio %.0f px)",
+                    weaponSystem.getOrbCount(player), weaponSystem.getOrbitRadius(player, save));
+                break;
+            case CROSSBOW:
+                buildExtras.weaponDetail = "Ballesta (" + (1 + player.extraProjectiles)
+                    + " proy. • perf. " + player.boltPierce + ")";
+                break;
+            default:
+                buildExtras.weaponDetail = "Espada (radio " + (int) Math.round(player.swordRange) + " px)";
+                break;
+        }
+
+        buildExtras.className = heroClass.getSelected().displayName;
+        buildExtras.hasFloorShield = heroClass.hasFloorShield();
+        buildExtras.ultStatus = ultimate.isReady()
+            ? "LISTA [E]"
+            : String.format(Locale.US, "%d%%", Math.min(99, (int) Math.floor(ultimate.getChargeRatio() * 100.0)));
+        buildExtras.ultCostText = ultimate.getCostText();
+        buildExtras.ultUses = ultimate.getTimesUsed();
+
+        if (synergies.hasAegis()) {
+            buildExtras.aegisReady = synergies.isAegisReady();
+            buildExtras.aegisCooldownLeft = synergies.getAegisCooldownLeft();
+        }
+        buildExtras.ricochetBounces = synergies.getRicochetBounces();
+        buildExtras.totalGoldBonusPct = (save.lvlGold * 0.15 + player.runGoldBonus) * 100.0;
+
+        for (SynergyRelicSystem.Synergy syn : synergies.getActiveSynergies()) {
+            buildExtras.addSynergy(syn.title, syn.effectDesc, syn.color);
+        }
+        for (String curseName : specialRooms.getActiveCurses()) {
+            buildExtras.addCurse(curseName, "Efecto de pacto maldito activo.", new Color(255, 86, 118));
+        }
     }
 
     private Point toGamePoint(Point p) {
@@ -532,6 +612,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         player.invulnTimer = 0.7;
 
         heroClass.onFloorStart(player, floorNum);
+        ultimate.setScaling(floorNum, player.weaponLevel);
         extraEnemies.spawnForFloor(effectiveFloor, isBossFloor, level, player, floorRand, hpMult, spdMult);
         dynamicWorld.spawnForFloor(effectiveFloor, isBossFloor, level, player, floorRand);
 
@@ -543,9 +624,32 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     }
 
     private void tryForgeWeapon(boolean fromShrine) {
+        if (player.weaponLevel >= MAX_WEAPON_LEVEL) {
+            String msg = "Tu arma ya está al nivel máximo (Nv." + MAX_WEAPON_LEVEL + ").";
+            if (fromShrine) {
+                altarControl.clearStatus();
+                shrineFeedback = msg;
+                shrineFeedbackColor = new Color(220, 204, 150);
+                shrineFeedbackTimer = 1.9;
+            } else {
+                texts.add(new FloatingText(player.px - 22, player.py - 14,
+                    "Arma al MÁX (Nv." + MAX_WEAPON_LEVEL + ")", new Color(220, 204, 150), 1.0));
+            }
+            return;
+        }
         int cost = player.getForgeCost();
+        if (cost <= 0) {
+            if (fromShrine) {
+                altarControl.clearStatus();
+                shrineFeedback = "No se puede forjar más este arma.";
+                shrineFeedbackColor = new Color(220, 204, 150);
+                shrineFeedbackTimer = 1.9;
+            }
+            return;
+        }
         if (player.runGold < cost) {
             if (fromShrine) {
+                altarControl.clearStatus();
                 shrineFeedback = "Te faltan " + (cost - player.runGold) + "G para forjar el arma.";
                 shrineFeedbackColor = new Color(255, 95, 110);
                 shrineFeedbackTimer = 1.9;
@@ -558,11 +662,14 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         player.runGold -= cost;
         player.weaponForgeCount++;
         Player.UpgradeSummary sum = weaponSystem.upgradeWeaponLevel(player, save, 1);
+        ultimate.setScaling(floor, player.weaponLevel);
         playSfx("forge");
 
         boolean evolved = (sum.after != sum.before);
-        String fullName = weaponSystem.getWeaponFullName(player);
+        String fullName = weaponSystem.getWeaponFullName(player)
+            + (player.weaponLevel >= MAX_WEAPON_LEVEL ? " [MÁX]" : "");
         if (fromShrine) {
+            altarControl.clearStatus();
             shrineFeedback = "¡" + fullName + "!  (" + sum.statsText + ")";
             shrineFeedbackColor = sum.after.color;
             shrineFeedbackTimer = 2.6;
@@ -595,6 +702,10 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     private void applyAltarAction(AltarControlSystem.AltarAction act) {
         if (act == null) return;
+        if (act.consumed) {
+            shrineFeedback = "";
+            shrineFeedbackTimer = 0;
+        }
         if (act.goldSpent > 0) player.runGold -= act.goldSpent;
         if (act.newChoices != null) shrineChoices = act.newChoices;
         if (act.type == AltarControlSystem.ActionType.REROLL) playSfx("select");
@@ -660,28 +771,34 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             if (fired) {
                 playSfx("forge");
                 triggerShake(0.26, 7.5);
+                double ultPower = ultimate.getPowerMult();
                 if (wk == WeaponSystem.WeaponKind.SWORD) {
-                    double rad = Math.max(195.0, player.swordRange * 2.15);
-                    biomeBoss.deflectOrbsInRadius(cx, cy, rad * 0.92, this::spawnParticles);
-                    extraEnemies.deflectBoltsInRadius(cx, cy, rad * 0.92, this::spawnParticles);
-                    extraEnemies.hitInCircle(cx, cy, rad, player.weaponDamage * 2.6,
+                    double rad = Math.min(280.0, Math.max(185.0, player.swordRange * 1.95));
+                    biomeBoss.deflectOrbsInRadius(cx, cy, rad * 0.90, this::spawnParticles);
+                    extraEnemies.deflectBoltsInRadius(cx, cy, rad * 0.90, this::spawnParticles);
+                    extraEnemies.hitInCircle(cx, cy, rad, player.weaponDamage * 2.0 * ultPower,
                         player.fireBlade, player.burnDamage, true,
                         texts, this::handleExtraEnemyKill, this::spawnParticles, rand);
                 } else if (wk == WeaponSystem.WeaponKind.SPEAR) {
                     double[] offsets = {0.0, 0.22, -0.22, 0.48, -0.48};
-                    double baseLen = Math.max(360.0, Math.min(560.0, player.swordRange * 2.1));
+                    double baseLen = Math.max(340.0, Math.min(500.0, player.swordRange * 1.9));
+                    double baseDmg = player.weaponDamage * 1.85 * ultPower;
+                    Set<ExtraEnemySystem.ExtraEnemy> hitExtras =
+                        Collections.newSetFromMap(new IdentityHashMap<>());
                     for (int i = 0; i < offsets.length; i++) {
                         double ang = aimAngle + offsets[i];
                         double len = (i == 0) ? baseLen * 1.18 : baseLen * 0.92;
                         double width = (i == 0) ? 26.0 : 16.0;
                         double ex = cx + Math.cos(ang) * len;
                         double ey = cy + Math.sin(ang) * len;
-                        double beamDmg = player.weaponDamage * 2.4 * (i == 0 ? 1.25 : 0.85);
+                        double beamDmg = (i == 0) ? baseDmg * 1.20 : baseDmg * 0.75;
                         List<ExtraEnemySystem.ExtraEnemy> snap = new ArrayList<>(extraEnemies.getEnemies());
                         for (ExtraEnemySystem.ExtraEnemy ee : snap) {
-                            if (ee.lethalPrimed || !extraEnemies.getEnemies().contains(ee)) continue;
+                            if (ee.lethalPrimed || hitExtras.contains(ee)
+                                    || !extraEnemies.getEnemies().contains(ee)) continue;
                             if (distancePointToSegment(ee.centerX(), ee.centerY(), cx, cy, ex, ey)
                                     <= width + Math.max(ee.w, ee.h) * 0.42) {
+                                hitExtras.add(ee);
                                 extraEnemies.damage(ee, beamDmg, cx, cy, Math.cos(ang) * 260, -150,
                                     player.fireBlade, player.burnDamage, true,
                                     texts, this::handleExtraEnemyKill, this::spawnParticles, rand);
@@ -691,10 +808,10 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
                     biomeBoss.deflectOrbsInRadius(cx, cy, 120, this::spawnParticles);
                     extraEnemies.deflectBoltsInRadius(cx, cy, 120, this::spawnParticles);
                 } else if (wk == WeaponSystem.WeaponKind.ORBS) {
-                    double rad = 265.0;
-                    biomeBoss.deflectOrbsInRadius(cx, cy, rad * 1.4, this::spawnParticles);
-                    extraEnemies.deflectBoltsInRadius(cx, cy, rad * 1.4, this::spawnParticles);
-                    extraEnemies.hitInCircle(cx, cy, rad, player.weaponDamage * 2.2,
+                    double rad = 240.0;
+                    biomeBoss.deflectOrbsInRadius(cx, cy, rad * 1.25, this::spawnParticles);
+                    extraEnemies.deflectBoltsInRadius(cx, cy, rad * 1.25, this::spawnParticles);
+                    extraEnemies.hitInCircle(cx, cy, rad, player.weaponDamage * 1.75 * ultPower,
                         player.fireBlade, player.burnDamage, true,
                         texts, this::handleExtraEnemyKill, this::spawnParticles, rand);
                 }
@@ -734,6 +851,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             if (specialRooms.isOpen()) specialRooms.update(dt);
             else if (state == State.SHRINE) altarControl.update(dt);
         }
+        if (buildViewer.isOpen()) refreshBuildExtras();
         if (settingsOverlay.isOpen()) settingsOverlay.update(dt);
         if (runHistory.isOpen()) runHistory.update(dt);
         if (appearanceEditor.isOpen()) appearanceEditor.update(dt);
@@ -963,13 +1081,14 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
         double orbitR = weaponSystem.getOrbitRadius(player, save);
-        double hitCd = Math.max(0.22, player.attackInterval * 0.85);
+        double orbHitR = weaponSystem.getOrbVisualRadius(player) + 5.0;
+        double hitCd = Math.max(0.28, player.attackInterval * 0.85);
         List<ExtraEnemySystem.ExtraEnemy> snap = new ArrayList<>(extraEnemies.getEnemies());
         for (ExtraEnemySystem.ExtraEnemy ee : snap) {
             if (ee.lethalPrimed || !extraEnemies.getEnemies().contains(ee)
                     || extraOrbHitCooldowns.containsKey(ee)) continue;
             double d = Math.hypot(ee.centerX() - cx, ee.centerY() - cy);
-            if (Math.abs(d - orbitR) <= Math.max(ee.w, ee.h) * 0.55 + 16) {
+            if (Math.abs(d - orbitR) <= Math.max(ee.w, ee.h) * 0.55 + orbHitR) {
                 extraOrbHitCooldowns.put(ee, hitCd);
                 double knockDir = (ee.centerX() >= cx) ? 1.0 : -1.0;
                 extraEnemies.damage(ee, player.weaponDamage, cx, cy, knockDir * 140, -90,
@@ -1010,7 +1129,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         }
 
         double spearLen = weaponSystem.getSpearLength(player, save);
-        double halfWidth = 14 + Math.min(10, (player.weaponLevel - 1) * 1.5);
+        double halfWidth = 14 + Math.min(8, (player.weaponLevel - 1) * 1.2);
         int thrustCount = 1 + Math.min(2, player.extraProjectiles);
         playSfx("sword");
 
@@ -1024,7 +1143,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         for (int i = 0; i < thrustCount; i++) {
             double spread = (i == 0) ? 0.0 : ((i == 1) ? 0.16 : -0.16);
             double ang = baseAngle + spread;
-            double dmgMult = (i == 0) ? 1.0 : 0.7;
+            double dmgMult = (i == 0) ? 1.0 : 0.65;
             double len = (i == 0) ? spearLen : spearLen * 0.85;
             double ex = cx + Math.cos(ang) * len;
             double ey = cy + Math.sin(ang) * len;
@@ -1175,7 +1294,12 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
                 en.burnTick -= dt;
                 if (en.burnTick <= 0) {
                     en.burnTick = 0.4;
+                    double prevHp = Math.max(0.0, en.hp);
                     en.hp -= player.burnDamage;
+                    double dealt = Math.min(prevHp, player.burnDamage);
+                    if (dealt > 0 && !castingUltimate) {
+                        ultimate.onEnemyDamaged(dealt, en.maxHp, false, en.type == 3);
+                    }
                     spawnParticles(en.x + en.w / 2.0, en.y + en.h / 2.0, new Color(255, 130, 40), 4);
                     if (settings.isFloatingTextEnabled()) {
                         texts.add(new FloatingText(en.x + 8, en.y - 4,
@@ -1794,9 +1918,13 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         if (en == null || en.hp <= 0) return;
         boolean crit = rand.nextDouble() < player.critChance;
         double dmg = crit ? baseDmg * player.critMult : baseDmg;
+        double prevHp = Math.max(0.0, en.hp);
         en.hp -= dmg;
+        double dealt = Math.min(prevHp, dmg);
         en.flashTimer = 0.1;
-        if (!castingUltimate) ultimate.onEnemyHit(crit);
+        if (!castingUltimate && dealt > 0) {
+            ultimate.onEnemyDamaged(dealt, en.maxHp, crit, en.type == 3);
+        }
         playSfx(crit ? "crit" : "hit");
         spawnParticles(en.x + en.w / 2.0, en.y + en.h / 2.0, crit ? new Color(255, 220, 60) : Color.WHITE, 7);
         if (settings.isFloatingTextEnabled()) {
@@ -1878,6 +2006,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         SpecialRoomSystem.RoomType rt = specialRooms.rollNextRoomType(floor, shrineWasBoss, rand);
         if (rt != SpecialRoomSystem.RoomType.NORMAL_ALTAR) {
             shrineChoices.clear();
+            altarControl.clearStatus();
             if (!combinedUnlock.isEmpty()) pendingFloorNotice = combinedUnlock;
             specialRooms.openRoom(rt, floor, player, roomCallbacks, rand);
         } else {
@@ -1899,9 +2028,11 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         r.apply.run();
         player.activeRelics.add(new Relic.Badge(r.name, r.color, r.rarity));
         playSfx(r.isWeaponCard ? "forge" : "upgrade");
+        altarControl.clearStatus();
         advanceToNextFloor();
         List<SynergyRelicSystem.Synergy> newSyns =
             synergies.checkAndActivateSynergies(player, ultimate, texts);
+        synergies.syncUltimateModifiers(ultimate);
         if (!newSyns.isEmpty()) playSfx("forge");
         if (r.isWeaponCard) {
             texts.add(new FloatingText(player.px - 22, player.py - 24,
@@ -1911,21 +2042,22 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     private void buyHealAtShrine() {
         if (state != State.SHRINE || specialRooms.isOpen()) return;
+        altarControl.clearStatus();
         if (player.hp >= player.maxHp) {
             shrineFeedback = "Ya tienes la vida al máximo.";
             shrineFeedbackColor = new Color(255, 214, 64);
             shrineFeedbackTimer = 1.6;
             return;
         }
-        if (player.runGold < 30) {
-            shrineFeedback = "Te faltan " + (30 - player.runGold) + "G para curarte.";
+        if (player.runGold < SHRINE_HEAL_COST) {
+            shrineFeedback = "Te faltan " + (SHRINE_HEAL_COST - player.runGold) + "G para curarte.";
             shrineFeedbackColor = new Color(255, 95, 110);
             shrineFeedbackTimer = 1.6;
             return;
         }
-        player.runGold -= 30;
-        double healed = Math.min(player.maxHp - player.hp, 35);
-        player.hp = Math.min(player.maxHp, player.hp + 35);
+        player.runGold -= SHRINE_HEAL_COST;
+        double healed = Math.min(player.maxHp - player.hp, SHRINE_HEAL_AMOUNT);
+        player.hp = Math.min(player.maxHp, player.hp + SHRINE_HEAL_AMOUNT);
         playSfx("potion");
         shrineFeedback = "Curado +" + (int) Math.ceil(healed) + " HP.";
         shrineFeedbackColor = new Color(90, 255, 145);
@@ -2045,6 +2177,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         if (keybinds.matches(Action.TOGGLE_BUILD, c)
                 && (state == State.PLAYING || state == State.PAUSED || state == State.SHRINE)) {
             keys.clear();
+            refreshBuildExtras();
             buildViewer.open();
             return;
         }

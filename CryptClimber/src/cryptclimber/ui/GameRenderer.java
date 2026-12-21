@@ -106,6 +106,7 @@ public class GameRenderer {
         } else if (gp.settingsOverlay.isOpen()) {
             gp.settingsOverlay.render(g, gp.animTime);
         } else if (gp.buildViewer.isOpen()) {
+            gp.refreshBuildExtras();
             gp.buildViewer.render(
                 g, gp.player, gp.save.selectedWeapon, gp.floor,
                 gp.gameModes.getShortModeLabel(), gp.gameModes.getActiveSeedCode(),
@@ -387,6 +388,7 @@ public class GameRenderer {
     private void drawHUD(Graphics2D g, GamePanel gp) {
         Player p = gp.player;
         WeaponKind wk = gp.weaponSystem.getSelected();
+        boolean weaponMaxed = p.weaponLevel >= MAX_WEAPON_LEVEL;
 
         int barX = 16, barY = 9, barW = 200, barH = 22;
         g.setColor(new Color(18, 16, 26));
@@ -403,7 +405,8 @@ public class GameRenderer {
         g.setColor(Color.WHITE);
         int displayHp = (int) Math.ceil(Math.max(0, p.hp));
         int displayMaxHp = (int) Math.max(0, p.maxHp);
-        g.drawString(String.format("HP %d/%d (+%.2f)", displayHp, displayMaxHp, p.hpRegen), barX + 6, barY + 15);
+        String hpText = String.format("HP %d/%d (+%.2f)", displayHp, displayMaxHp, p.hpRegen);
+        g.drawString(fitText(g.getFontMetrics(), hpText, barW - 10), barX + 6, barY + 15);
 
         Color wrCol = gp.settings.applyColorblindFilter(p.getWeaponRarity().color);
         if (p.weaponLevel >= 2) {
@@ -461,23 +464,48 @@ public class GameRenderer {
             }
         }
 
-        g.setFont(FONT_BOLD_13);
-        FontMetrics fm = g.getFontMetrics();
-        String rightText = gp.gameModes.getFloorProgressLabel(gp.floor)
-            + " | MÁX:" + gp.save.maxFloor + " | BAJAS:" + p.kills;
+        // Bloque superior derecho con autoajuste para que el oro y BAJAS nunca se recorten ni pisen la Ultimate
+        String floorLabel = safeText(gp.gameModes.getFloorProgressLabel(gp.floor));
+        String statsTail = " | MÁX:" + gp.save.maxFloor + " | BAJAS:" + p.kills;
         String goldStr = p.runGold + "G";
-        int rightX = WIDTH - 16;
+        int rightX = WIDTH - 18;
         int minLeftX = gp.hudUltClick.x + gp.hudUltClick.width + 8;
-        int needed = fm.stringWidth(rightText) + 14 + fm.stringWidth(goldStr) + 20;
-        if (rightX - needed < minLeftX) {
-            g.setFont(FONT_BOLD_11);
-            fm = g.getFontMetrics();
+        int maxRightBlockW = Math.max(0, rightX - minLeftX);
+        int coinBlockW = 20;
+        int goldGap = 12;
+
+        Font[] rightFonts = { FONT_BOLD_13, FONT_BOLD_12, FONT_BOLD_11, FONT_BOLD_10 };
+        Font chosenFont = FONT_BOLD_10;
+        FontMetrics fm = g.getFontMetrics(chosenFont);
+        for (Font rf : rightFonts) {
+            g.setFont(rf);
+            FontMetrics cand = g.getFontMetrics();
+            int needed = coinBlockW + cand.stringWidth(goldStr) + goldGap + cand.stringWidth(floorLabel + statsTail);
+            chosenFont = rf;
+            fm = cand;
+            if (needed <= maxRightBlockW) break;
         }
+        g.setFont(chosenFont);
+
+        int tailW = fm.stringWidth(statsTail);
+        int goldW = fm.stringWidth(goldStr);
+        int maxFloorW = maxRightBlockW - (coinBlockW + goldW + goldGap + tailW);
+        String fittedFloor = (maxFloorW > 12) ? fitText(fm, floorLabel, maxFloorW) : "";
+        String rightText = fittedFloor.isEmpty() ? statsTail.trim() : (fittedFloor + statsTail);
+        if (rightText.startsWith("| ")) rightText = rightText.substring(2);
+
         int rightTextW = fm.stringWidth(rightText);
+        if (coinBlockW + goldW + goldGap + rightTextW > maxRightBlockW) {
+            String compact = "M:" + gp.save.maxFloor + " | B:" + p.kills;
+            int availTextW = Math.max(0, maxRightBlockW - coinBlockW - goldW - goldGap);
+            rightText = fitText(fm, compact, availTextW);
+            rightTextW = fm.stringWidth(rightText);
+        }
+
         g.setColor(Color.WHITE);
         g.drawString(rightText, rightX - rightTextW, 24);
 
-        int goldX = rightX - rightTextW - 14 - fm.stringWidth(goldStr);
+        int goldX = rightX - rightTextW - goldGap - goldW;
         g.setColor(gp.settings.applyColorblindFilter(new Color(255, 214, 64)));
         g.drawString(goldStr, goldX, 24);
         g.drawImage(gp.assets.coinSpr, goldX - 20, 10, 16, 16, null);
@@ -546,7 +574,7 @@ public class GameRenderer {
                 drawUltModePill(g, gp.hudUltClick.x, gp.hudUltClick.y + gp.hudUltClick.height + 4, pillW, 15, ultModeLabel, ultAccent);
             } else {
                 int pillW = Math.min(180, mfm.stringWidth(ultModeLabel) + 12);
-                drawUltModePill(g, WIDTH - 16 - pillW, 34, pillW, 15, ultModeLabel, ultAccent);
+                drawUltModePill(g, WIDTH - 18 - pillW, 35, pillW, 15, ultModeLabel, ultAccent);
             }
         }
 
@@ -592,8 +620,11 @@ public class GameRenderer {
         }
 
         int fCost = p.getForgeCost();
-        boolean canForge = p.runGold >= fCost;
-        drawHudChip(g, gp, gp.ui.hudForgeClick, "[" + forgeKey + "] Nv." + (p.weaponLevel + 1) + " (" + fCost + "G)", false, canForge);
+        boolean canForge = !weaponMaxed && fCost > 0 && p.runGold >= fCost;
+        String forgeChipText = weaponMaxed
+            ? ("Nv." + p.weaponLevel + " MÁX")
+            : ("[" + forgeKey + "] Nv." + (p.weaponLevel + 1) + " (" + fCost + "G)");
+        drawHudChip(g, gp, gp.ui.hudForgeClick, forgeChipText, false, canForge, weaponMaxed);
         drawHudChip(g, gp, gp.ui.hudPauseClick, "[" + pauseKey + "] Pausa", false, false);
         drawHudChip(g, gp, gp.ui.hudMuteClick, gp.save.muted ? "[" + muteKey + "] SFX: OFF" : "[" + muteKey + "] SFX: ON", gp.save.muted, false);
     }
@@ -617,14 +648,25 @@ public class GameRenderer {
     }
 
     private void drawHudChip(Graphics2D g, GamePanel gp, Rectangle r, String text, boolean warn, boolean highlight) {
+        drawHudChip(g, gp, r, text, warn, highlight, false);
+    }
+
+    private void drawHudChip(Graphics2D g, GamePanel gp, Rectangle r, String text,
+                             boolean warn, boolean highlight, boolean maxed) {
         if (r == null) return;
         boolean hover = gp.mousePos != null && r.contains(gp.mousePos);
         Color bg;
         Color border;
-        if (highlight) {
+        Color fg = Color.WHITE;
+        if (maxed) {
+            bg = new Color(36, 32, 48, 220);
+            border = gp.settings.applyColorblindFilter(new Color(185, 160, 95));
+            fg = new Color(220, 204, 150);
+        } else if (highlight) {
             int pulse = (int) (Math.sin(gp.animTime * 8) * 18);
             bg = hover ? new Color(92, 72, 22, 240) : new Color(clampByte(68 + pulse / 3), clampByte(52 + pulse / 4), 14, 230);
             border = gp.settings.applyColorblindFilter(new Color(255, 214, 64));
+            fg = new Color(255, 238, 150);
         } else if (warn) {
             bg = hover ? new Color(68, 38, 48, 230) : new Color(40, 22, 30, 215);
             border = gp.settings.applyColorblindFilter(new Color(230, 95, 110));
@@ -643,7 +685,7 @@ public class GameRenderer {
             g.setStroke(oldStroke);
         }
         g.setFont(FONT_BOLD_11);
-        g.setColor(highlight ? new Color(255, 238, 150) : Color.WHITE);
+        g.setColor(fg);
         FontMetrics fm = g.getFontMetrics();
         String label = fitText(fm, safeText(text), Math.max(0, r.width - 8));
         g.drawString(label, r.x + (r.width - fm.stringWidth(label)) / 2, r.y + (r.height - fm.getHeight()) / 2 + fm.getAscent());
@@ -732,7 +774,7 @@ public class GameRenderer {
         if (gp.menuFeedbackTimer > 0 && gp.menuFeedback != null && !gp.menuFeedback.isEmpty()) {
             g.setColor(gp.settings.applyColorblindFilter(gp.menuFeedbackColor));
             g.setFont(FONT_BOLD_13);
-            drawCentered(g, gp.menuFeedback, 252);
+            drawCentered(g, fitText(g.getFontMetrics(), gp.menuFeedback, WIDTH - 40), 252);
         } else {
             g.setColor(new Color(115, 235, 255));
             g.setFont(FONT_BOLD_13);
@@ -990,8 +1032,8 @@ public class GameRenderer {
         int sy = 297;
         g.drawString(fitText(statFm, "Arma:        " + wk.displayName, 252), 60, sy); sy += 19;
         g.drawString(fitText(statFm, String.format("Recarga:     %.2fs (base)", wk.baseInterval), 252), 60, sy); sy += 19;
-        g.drawString(fitText(statFm, "Vida máx.:   " + (100 + hpLvl * 20) + " HP", 252), 60, sy); sy += 19;
-        g.drawString(fitText(statFm, String.format("Regen.:      +%.2f HP/s", 0.5 + regenLvl * 0.25), 252), 60, sy); sy += 19;
+        g.drawString(fitText(statFm, "Vida máx.:   " + (100 + hpLvl * 12) + " HP", 252), 60, sy); sy += 19;
+        g.drawString(fitText(statFm, String.format("Regen.:      +%.2f HP/s", 0.5 + regenLvl * 0.15), 252), 60, sy); sy += 19;
 
         g.setColor(wkAccent);
         g.drawString(fitText(statFm, "Daño base*:  " + (int) gp.weaponSystem.getBaseDamage(wk, gp.save) + " (Nv." + dmgLvl + ")", 252), 60, sy); sy += 19;
@@ -1037,8 +1079,8 @@ public class GameRenderer {
             "Alcance / Perforación", "Instinto Crítico", "Agilidad", "Codicia (Oro)"
         };
         String[] descs = {
-            "+20 HP máximos por nivel",
-            "+0.25 HP/s de curación pasiva",
+            "+12 HP máximos por nivel",
+            "+0.15 HP/s de curación pasiva",
             "+" + (int) wk.dmgPerUpgrade + " daño base para " + wk.displayName,
             rangeDesc,
             "+5% prob. de crítico, máx. 85% (" + wk.displayName + ")",
@@ -1195,11 +1237,15 @@ public class GameRenderer {
 
         g.setFont(FONT_BOLD_13);
         g.setColor(gp.settings.applyColorblindFilter(p.getWeaponRarity().color));
-        g.drawString(fitText(g.getFontMetrics(), safeText(gp.weaponSystem.getWeaponFullName(p)), maxPanelTextW), 182, 246);
+        String weaponLine = safeText(gp.weaponSystem.getWeaponFullName(p))
+            + (p.weaponLevel >= MAX_WEAPON_LEVEL ? " [MÁX]" : "");
+        g.drawString(fitText(g.getFontMetrics(), weaponLine, maxPanelTextW), 182, 246);
 
         g.setFont(FONT_BOLD_12);
         g.setColor(gp.settings.applyColorblindFilter(hc.accent));
-        String ultTxt = gp.ultimate.isReady() ? "LISTA [E]" : ((int) Math.floor(gp.ultimate.getCharge()) + "%");
+        String ultTxt = gp.ultimate.isReady()
+            ? "LISTA [E]"
+            : (Math.min(99, (int) Math.floor(gp.ultimate.getChargeRatio() * 100.0)) + "%");
         g.drawString(fitText(g.getFontMetrics(), "Clase: " + hc.displayName + "  |  ULT: " + ultTxt, maxPanelTextW), 182, 266);
 
         g.setFont(FONT_PLAIN_13);
@@ -1254,6 +1300,7 @@ public class GameRenderer {
         Player p = gp.player;
         WeaponKind wk = gp.weaponSystem.getSelected();
         boolean hc = gp.settings.isHighContrastCards();
+        boolean weaponMaxed = p.weaponLevel >= MAX_WEAPON_LEVEL;
         Color gold = gp.settings.applyColorblindFilter(new Color(255, 214, 64));
         Color cyan = gp.settings.applyColorblindFilter(new Color(70, 240, 255));
 
@@ -1276,8 +1323,11 @@ public class GameRenderer {
 
         g.setFont(FONT_BOLD_14);
         g.setColor(gp.settings.applyColorblindFilter(p.getWeaponRarity().color));
-        drawCentered(g, String.format("Oro: %dG   •   %s   •   Recarga: %.2fs",
-            p.runGold, gp.weaponSystem.getWeaponFullName(p), p.attackInterval), 134);
+        String weaponHeader = safeText(gp.weaponSystem.getWeaponFullName(p))
+            + (weaponMaxed ? " [MÁX]" : "");
+        String headerLine = String.format("Oro: %dG   •   %s   •   Recarga: %.2fs",
+            p.runGold, weaponHeader, p.attackInterval);
+        drawCentered(g, fitText(g.getFontMetrics(), headerLine, WIDTH - 40), 134);
 
         g.setFont(FONT_BOLD_11);
         FontMetrics legFm = g.getFontMetrics();
@@ -1382,38 +1432,57 @@ public class GameRenderer {
             gp.altarControl.drawBanishCardOverlay(g, b, gp.animTime);
         }
 
-        if (gp.shrineFeedbackTimer > 0 && gp.shrineFeedback != null && !gp.shrineFeedback.isEmpty()) {
+        if (!gp.altarControl.hasActiveNotice()
+                && gp.shrineFeedbackTimer > 0
+                && gp.shrineFeedback != null
+                && !gp.shrineFeedback.isEmpty()) {
             g.setColor(gp.settings.applyColorblindFilter(gp.shrineFeedbackColor));
             g.setFont(FONT_BOLD_14);
-            drawCentered(g, gp.shrineFeedback, 486);
+            drawCentered(g, fitText(g.getFontMetrics(), gp.shrineFeedback, WIDTH - 40), 488);
         }
 
-        boolean canBuyHeal = p.runGold >= 30 && p.hp < p.maxHp;
-        drawButton(g, gp.mousePos, gp.ui.healBtnRect, "[H] CURAR +35 HP (30G)",
+        boolean canBuyHeal = p.runGold >= SHRINE_HEAL_COST && p.hp < p.maxHp;
+        drawButton(g, gp.mousePos, gp.ui.healBtnRect,
+            "[H] CURAR +" + SHRINE_HEAL_AMOUNT + " HP (" + SHRINE_HEAL_COST + "G)",
             canBuyHeal ? new Color(46, 130, 80) : new Color(45, 45, 58),
             canBuyHeal ? gp.settings.applyColorblindFilter(new Color(90, 255, 140)) : Color.GRAY, 15);
 
         int fCost = p.getForgeCost();
-        boolean canForge = p.runGold >= fCost;
-        drawButton(g, gp.mousePos, gp.ui.forgeBtnRect, "[F] FORJAR Nv." + (p.weaponLevel + 1) + " (" + fCost + "G)",
-            canForge ? new Color(115, 82, 22) : new Color(45, 45, 58),
-            canForge ? gold : Color.GRAY, 15);
+        boolean canForge = !weaponMaxed && fCost > 0 && p.runGold >= fCost;
+        String forgeBtnText = weaponMaxed
+            ? "ARMA AL MÁX (Nv." + p.weaponLevel + "/" + MAX_WEAPON_LEVEL + ")"
+            : "[F] FORJAR Nv." + (p.weaponLevel + 1) + " (" + fCost + "G)";
+        drawButton(g, gp.mousePos, gp.ui.forgeBtnRect, forgeBtnText,
+            weaponMaxed ? new Color(50, 48, 62) : (canForge ? new Color(115, 82, 22) : new Color(45, 45, 58)),
+            weaponMaxed ? new Color(175, 155, 95) : (canForge ? gold : Color.GRAY), 15);
 
         gp.altarControl.renderControls(g, p.runGold, gp.animTime);
 
         g.setColor(new Color(180, 190, 215));
-        g.setFont(FONT_PLAIN_11);
+        String minRec = String.format("%.2fs", MIN_ATTACK_INTERVAL);
         String tip;
-        if (wk == WeaponKind.SWORD) {
-            tip = "Forjar: +10% daño base/nv., +6 px radio (máx. 200), -4% recarga, +3% crit (impares ≥3) y +0.15x (nv.5/9)";
+        if (weaponMaxed) {
+            tip = "Arma al nivel máximo (Nv." + MAX_WEAPON_LEVEL
+                + "). Sigue potenciando tu build con reliquias y sinergias.";
+        } else if (wk == WeaponKind.SWORD) {
+            tip = "Forjar (máx. Nv." + MAX_WEAPON_LEVEL + "): +10% daño base/nv., +6 px radio (máx. 200), -4% rec. (mín. "
+                + minRec + "), +3% crit (imp. ≥3) y +0.15x (nv.5/9)";
         } else if (wk == WeaponKind.SPEAR) {
-            tip = "Forjar: +10% daño base/nv., +11 px largo (máx. 300), -4% recarga, +3% crit (impares ≥3) y +0.15x (nv.5/9)";
+            tip = "Forjar (máx. Nv." + MAX_WEAPON_LEVEL + "): +10% daño base/nv., +11 px largo (máx. 300), -4% rec. (mín. "
+                + minRec + "), +3% crit (imp. ≥3) y +0.15x (nv.5/9)";
         } else if (wk == WeaponKind.ORBS) {
-            tip = "Forjar: +10% daño base/nv., +5 px órbita (máx. 140), -4% recarga, +1 orbe c/3 nv. (4/7/10..., máx. 6) y +3% crit (impares ≥3)";
+            tip = "Forjar (máx. Nv." + MAX_WEAPON_LEVEL + "): +10% daño base/nv., +5 px órbita (máx. 140), -4% rec. (mín. "
+                + minRec + "), +1 orbe (nv.4/7/10, máx. 6) y +3% crit (imp. ≥3)";
         } else {
-            tip = "Forjar: +10% daño base/nv., +28 vel. (máx. 860), -5% recarga, +1 perf. (impares ≥3, máx. 6) y +1 proy. (nv.4/8/12)";
+            tip = "Forjar (máx. Nv." + MAX_WEAPON_LEVEL + "): +10% daño base/nv., +28 vel. (máx. 860), -5% rec. (mín. "
+                + minRec + "), +1 perf. (imp. ≥3, máx. 6) y +1 proy. (nv.4/8/12)";
         }
-        drawCentered(g, tip, 630);
+
+        int maxTipW = gp.settings.isShowFpsCounter() ? (WIDTH - 200) : (WIDTH - 32);
+        g.setFont(FONT_PLAIN_11);
+        if (g.getFontMetrics().stringWidth(tip) > maxTipW) g.setFont(FONT_PLAIN_10);
+        if (g.getFontMetrics().stringWidth(tip) > maxTipW) g.setFont(FONT_PLAIN_9);
+        drawCentered(g, fitText(g.getFontMetrics(), tip, maxTipW), 631);
     }
 
     private void drawRarityStars(Graphics2D g, int centerX, int centerY, int filled, Color fillCol) {
@@ -1481,8 +1550,10 @@ public class GameRenderer {
 
         g.setColor(gp.settings.applyColorblindFilter(p.getWeaponRarity().color));
         g.setFont(FONT_BOLD_15);
+        String weaponSummary = safeText(gp.weaponSystem.getWeaponFullName(p))
+            + (p.weaponLevel >= MAX_WEAPON_LEVEL ? " [MÁX]" : "");
         String summaryLine = String.format("%s (%s)  |  Recarga: %.2fs",
-            safeText(gp.weaponSystem.getWeaponFullName(p)),
+            weaponSummary,
             gp.heroClass.getSelected().displayName,
             p.attackInterval);
         drawCentered(g, fitText(g.getFontMetrics(), summaryLine, 620), 308);

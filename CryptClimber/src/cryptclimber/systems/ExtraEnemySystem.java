@@ -69,6 +69,11 @@ public class ExtraEnemySystem {
         void onBurst(double x, double y, Color color, int count);
     }
 
+    @FunctionalInterface
+    public interface EnemyDamagedCallback {
+        void onDamaged(double dealt, double maxHp, boolean isCrit);
+    }
+
     public static class ExtraEnemy {
         public final Kind kind;
         public double x, y, vx, vy;
@@ -145,10 +150,15 @@ public class ExtraEnemySystem {
     private final List<ExtraEnemy> enemies = new ArrayList<>();
     private final List<TurretBolt> bolts = new ArrayList<>();
     private final List<BlastRing> blastRings = new ArrayList<>();
+    private EnemyDamagedCallback damagedCallback;
     private int currentFloor = 1;
     private double floorScale = 1.0;
     private double hpScale = 1.0;
     private double contactScale = 1.0;
+
+    public void setDamagedCallback(EnemyDamagedCallback callback) {
+        this.damagedCallback = callback;
+    }
 
     public void clear() {
         enemies.clear();
@@ -265,7 +275,13 @@ public class ExtraEnemySystem {
             // Daño por quemadura (ignora el escudo frontal)
             if (e.burnTimer > 0 && !e.lethalPrimed) {
                 e.burnTimer = Math.max(0.0, e.burnTimer - enemyDt);
-                e.hp -= e.burnDps * enemyDt;
+                double prevHp = Math.max(0.0, e.hp);
+                double burnStep = e.burnDps * enemyDt;
+                e.hp -= burnStep;
+                double dealt = Math.min(prevHp, burnStep);
+                if (dealt > 0 && damagedCallback != null) {
+                    damagedCallback.onDamaged(dealt, e.maxHp, false);
+                }
                 if (e.burnTimer <= 0.0) {
                     e.burnDps = 0.0;
                 }
@@ -510,8 +526,13 @@ public class ExtraEnemySystem {
         for (ExtraEnemy other : enemies) {
             if (other == bomber || alreadyDead.contains(other) || other.lethalPrimed) continue;
             if (Math.hypot(other.centerX() - cx, other.centerY() - cy) <= blastR) {
+                double prevHp = Math.max(0.0, other.hp);
                 other.hp -= enemyBlastDmg;
+                double dealt = Math.min(prevHp, enemyBlastDmg);
                 other.hitFlash = 0.14;
+                if (bomber.killedByPlayer && dealt > 0 && damagedCallback != null) {
+                    damagedCallback.onDamaged(dealt, other.maxHp, false);
+                }
                 if (other.hp <= 0) {
                     if (other.kind == Kind.BOMBER) {
                         other.primed = true;
@@ -565,11 +586,19 @@ public class ExtraEnemySystem {
 
     /**
      * Aplica daño a un enemigo extra respetando el escudo frontal del Caballero.
-     * Devuelve el daño efectivo infligido.
+     * Devuelve el daño efectivo infligido (acotado a la vida restante).
      */
     public double damage(ExtraEnemy e, double rawDmg, double srcX, double srcY,
                          double knockX, double knockY, boolean applyBurn, double burnDps,
                          boolean ignoreShield, List<FloatingText> texts,
+                         KillCallback onKill, BurstFxCallback onBurst, Random rand) {
+        return damage(e, rawDmg, srcX, srcY, knockX, knockY, applyBurn, burnDps,
+            ignoreShield, false, texts, onKill, onBurst, rand);
+    }
+
+    public double damage(ExtraEnemy e, double rawDmg, double srcX, double srcY,
+                         double knockX, double knockY, boolean applyBurn, double burnDps,
+                         boolean ignoreShield, boolean isCrit, List<FloatingText> texts,
                          KillCallback onKill, BurstFxCallback onBurst, Random rand) {
         if (e == null || e.lethalPrimed || rawDmg <= 0) return 0.0;
 
@@ -589,8 +618,13 @@ public class ExtraEnemySystem {
             }
         }
 
+        double prevHp = Math.max(0.0, e.hp);
         e.hp -= dmg;
+        double dealt = Math.min(prevHp, dmg);
         e.hitFlash = 0.12;
+        if (dealt > 0 && damagedCallback != null) {
+            damagedCallback.onDamaged(dealt, e.maxHp, isCrit);
+        }
         if (applyBurn && !blocked) {
             e.burnTimer = 2.6;
             e.burnDps = Math.max(e.burnDps, burnDps);
@@ -626,7 +660,7 @@ public class ExtraEnemySystem {
             handleDeath(e, true, removeNow, exploding, texts, onKill, onBurst, rand);
             if (!removeNow.isEmpty()) enemies.removeAll(removeNow);
         }
-        return dmg;
+        return dealt;
     }
 
     private void handleDeath(ExtraEnemy e, boolean byPlayer, List<ExtraEnemy> removeNow,

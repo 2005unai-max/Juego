@@ -1,6 +1,7 @@
 package cryptclimber.world;
 
 import static cryptclimber.config.GameConfig.HEIGHT;
+import static cryptclimber.config.GameConfig.MAX_WEAPON_DMG_BONUS;
 import static cryptclimber.config.GameConfig.MIN_ATTACK_INTERVAL;
 import static cryptclimber.config.GameConfig.WIDTH;
 import cryptclimber.config.GameConfig.Rarity;
@@ -67,6 +68,7 @@ public class SpecialRoomSystem {
         final int goldCost;
         final boolean fullHealCheck;
         final boolean maxHpFloorCheck;
+        final boolean dmgBonusCapCheck;
         final boolean mysteryRelic;
         final Runnable applyBenefit;
         final Runnable applyCurse;
@@ -74,7 +76,8 @@ public class SpecialRoomSystem {
 
         Offer(String iconId, String title, String desc, String penaltyText,
               Rarity rarity, Color accent, int goldCost,
-              boolean fullHealCheck, boolean maxHpFloorCheck, boolean mysteryRelic,
+              boolean fullHealCheck, boolean maxHpFloorCheck,
+              boolean dmgBonusCapCheck, boolean mysteryRelic,
               Runnable applyBenefit, Runnable applyCurse) {
             this.iconId = iconId;
             this.title = title;
@@ -85,11 +88,15 @@ public class SpecialRoomSystem {
             this.goldCost = goldCost;
             this.fullHealCheck = fullHealCheck;
             this.maxHpFloorCheck = maxHpFloorCheck;
+            this.dmgBonusCapCheck = dmgBonusCapCheck;
             this.mysteryRelic = mysteryRelic;
             this.applyBenefit = applyBenefit;
             this.applyCurse = applyCurse;
         }
     }
+
+    private static final double MAX_CRIT_CHANCE = 0.85;
+    private static final double MIN_DASH_COOLDOWN = 0.24;
 
     private RoomType currentRoom = RoomType.NORMAL_ALTAR;
     private RoomType lastRoomType = RoomType.NORMAL_ALTAR;
@@ -199,18 +206,19 @@ public class SpecialRoomSystem {
         double priceScale = 1.0 + Math.min(0.85, (currentFloor - 1) * 0.08);
         boolean hasShieldCb = (cb != null && cb.onGrantFloorShield != null);
         boolean hasUltCb = (cb != null && cb.onFillUltimate != null);
+        boolean weaponMaxed = (player != null && player.isMaxWeaponLevel());
         List<Offer> pool = new ArrayList<>();
 
         pool.add(new Offer("potion", "Elixir Vital",
             "Restaura el 100% de tu vida actual.", null,
             Rarity.COMMON, new Color(92, 245, 148),
-            scalePrice(32, priceScale), true, false, false,
+            scalePrice(32, priceScale), true, false, false, false,
             () -> { if (player != null) player.hp = player.maxHp; }, null));
 
         pool.add(new Offer("heart", "Corazón Forjado",
             "+25 HP máx y cura 25 HP al instante.", null,
             Rarity.UNCOMMON, new Color(255, 102, 128),
-            scalePrice(52, priceScale), false, false, false,
+            scalePrice(52, priceScale), false, false, false, false,
             () -> {
                 if (player != null) {
                     player.maxHp += 25;
@@ -219,39 +227,45 @@ public class SpecialRoomSystem {
             }, null));
 
         pool.add(new Offer("forge", "Piedra de Afilar",
-            "Mejora +1 nivel tu arma equipada.", null,
+            weaponMaxed
+                ? "Arma MÁX: +18% bono daño (o +15 HP máx)."
+                : "Mejora +1 nivel tu arma equipada (o +18% si MÁX).",
+            null,
             Rarity.RARE, new Color(255, 198, 72),
-            scalePrice(64, priceScale), false, false, false,
+            scalePrice(64, priceScale), false, false, false, false,
             () -> {
                 if (cb != null && cb.onForgeWeapon != null) cb.onForgeWeapon.run();
-                else if (player != null) player.weaponDamage *= 1.18;
+                else if (player != null) player.addWeaponDamageBonus(0.18);
             }, null));
 
-        pool.add(new Offer("blade", "Tónico de Acero",
-            "+18% daño de arma para toda la partida.", null,
-            Rarity.UNCOMMON, new Color(255, 138, 62),
-            scalePrice(48, priceScale), false, false, false,
-            () -> { if (player != null) player.weaponDamage *= 1.18; }, null));
+        if (player == null || player.weaponDamageBonus < MAX_WEAPON_DMG_BONUS - 0.001) {
+            pool.add(new Offer("blade", "Tónico de Acero",
+                "+18% bono de daño para toda la partida.", null,
+                Rarity.UNCOMMON, new Color(255, 138, 62),
+                scalePrice(48, priceScale), false, false, true, false,
+                () -> { if (player != null) player.addWeaponDamageBonus(0.18); }, null));
+        }
 
         pool.add(new Offer("crit", "Lente de Precisión",
             "+8% prob. crítico y +0.15x daño crítico.", null,
             Rarity.RARE, new Color(255, 224, 96),
-            scalePrice(54, priceScale), false, false, false,
+            scalePrice(54, priceScale), false, false, false, false,
             () -> {
                 if (player != null) {
-                    player.critChance = Math.min(0.90, player.critChance + 0.08);
-                    player.critMult += 0.15;
+                    player.critChance = Math.min(MAX_CRIT_CHANCE, player.critChance + 0.08);
+                    player.addCritMult(0.15);
                 }
             }, null));
 
         pool.add(new Offer("boots", "Botas de Seda",
             "+26 velocidad y -0.08s recarga de dash.", null,
             Rarity.COMMON, new Color(115, 225, 255),
-            scalePrice(38, priceScale), false, false, false,
+            scalePrice(38, priceScale), false, false, false, false,
             () -> {
                 if (player != null) {
                     player.playerSpeed += 26;
-                    player.dashMaxCooldown = Math.max(0.26, player.dashMaxCooldown - 0.08);
+                    player.dashMaxCooldown = Math.min(player.dashMaxCooldown,
+                        Math.max(MIN_DASH_COOLDOWN, player.dashMaxCooldown - 0.08));
                 }
             }, null));
 
@@ -261,7 +275,7 @@ public class SpecialRoomSystem {
                 : "+0.35 HP/s de regen y cura +20 HP.",
             null,
             Rarity.UNCOMMON, new Color(108, 196, 255),
-            scalePrice(46, priceScale), false, false, false,
+            scalePrice(46, priceScale), false, false, false, false,
             () -> {
                 if (hasShieldCb) {
                     if (player != null) player.hpRegen += 0.15;
@@ -278,12 +292,14 @@ public class SpecialRoomSystem {
                 : "-10% recarga de arma y -0.08s recarga de dash.",
             null,
             Rarity.RARE, new Color(196, 118, 255),
-            scalePrice(44, priceScale), false, false, false,
+            scalePrice(44, priceScale), false, false, false, false,
             () -> {
                 if (player != null) {
-                    player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.90);
+                    player.attackInterval = Math.min(player.attackInterval,
+                        Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.90));
                     if (!hasUltCb) {
-                        player.dashMaxCooldown = Math.max(0.26, player.dashMaxCooldown - 0.08);
+                        player.dashMaxCooldown = Math.min(player.dashMaxCooldown,
+                            Math.max(MIN_DASH_COOLDOWN, player.dashMaxCooldown - 0.08));
                     }
                 }
                 if (hasUltCb) cb.onFillUltimate.run();
@@ -296,29 +312,30 @@ public class SpecialRoomSystem {
         }
 
         offers.add(new Offer("mystery", "Reliquia Misteriosa",
-            "Otorga una reliquia aleatoria Rara o mejor.", null,
+            "Otorga la mejor reliquia entre 3 tiradas aleatorias.", null,
             Rarity.EPIC, new Color(214, 108, 255),
-            scalePrice(76, priceScale), false, false, true,
+            scalePrice(76, priceScale), false, false, false, true,
             () -> {
                 if (cb != null && cb.onMysteryRelic != null) {
                     cb.onMysteryRelic.run();
                 } else if (player != null) {
-                    player.weaponDamage *= 1.22;
+                    player.addWeaponDamageBonus(0.22);
                 }
             }, null));
     }
 
     private void buildCursedOffers(Player player, RoomCallbacks cb, Random rand) {
+        boolean weaponMaxed = (player != null && player.isMaxWeaponLevel());
         List<Offer> pool = new ArrayList<>();
 
         pool.add(new Offer("skull", "Pacto del Rey Caído",
-            "+40% daño de arma y +12% prob. crítica.",
+            "+40% bono de daño y +12% prob. crítica.",
             "-25 HP máx permanente.",
-            Rarity.LEGENDARY, new Color(255, 86, 108), 0, false, true, false,
+            Rarity.LEGENDARY, new Color(255, 86, 108), 0, false, true, false, false,
             () -> {
                 if (player != null) {
-                    player.weaponDamage *= 1.40;
-                    player.critChance = Math.min(0.90, player.critChance + 0.12);
+                    player.addWeaponDamageBonus(0.40);
+                    player.critChance = Math.min(MAX_CRIT_CHANCE, player.critChance + 0.12);
                 }
             },
             () -> {
@@ -332,7 +349,7 @@ public class SpecialRoomSystem {
         pool.add(new Offer("heart", "Sangre de Basalto",
             "+55 HP máx y cura 55 HP al instante.",
             "Enemigos +20% HP toda la partida.",
-            Rarity.EPIC, new Color(212, 92, 255), 0, false, false, false,
+            Rarity.EPIC, new Color(212, 92, 255), 0, false, false, false, false,
             () -> {
                 if (player != null) {
                     player.maxHp += 55;
@@ -345,13 +362,14 @@ public class SpecialRoomSystem {
             }));
 
         pool.add(new Offer("blade", "Hoja del Vacío",
-            "-28% recarga de arma y +1 proyectil extra.",
+            "-28% recarga y +1 proyectil extra (máx. +4).",
             "Recibes +22% de daño.",
-            Rarity.LEGENDARY, new Color(255, 168, 62), 0, false, false, false,
+            Rarity.LEGENDARY, new Color(255, 168, 62), 0, false, false, false, false,
             () -> {
                 if (player != null) {
-                    player.attackInterval = Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.72);
-                    player.extraProjectiles++;
+                    player.attackInterval = Math.min(player.attackInterval,
+                        Math.max(MIN_ATTACK_INTERVAL, player.attackInterval * 0.72));
+                    player.addExtraProjectiles(1);
                 }
             },
             () -> {
@@ -360,13 +378,15 @@ public class SpecialRoomSystem {
             }));
 
         pool.add(new Offer("forge", "Corona Avariciosa",
-            "+65% oro obtenido y +1 nivel de arma.",
+            weaponMaxed
+                ? "+65% oro y +18% bono daño (o +15 HP máx)."
+                : "+65% oro y +1 nivel de arma (o +18% si MÁX).",
             "Enemigos +16% velocidad.",
-            Rarity.EPIC, new Color(255, 214, 72), 0, false, false, false,
+            Rarity.EPIC, new Color(255, 214, 72), 0, false, false, false, false,
             () -> {
                 if (player != null) player.runGoldBonus += 0.65;
                 if (cb != null && cb.onForgeWeapon != null) cb.onForgeWeapon.run();
-                else if (player != null) player.weaponDamage *= 1.18;
+                else if (player != null) player.addWeaponDamageBonus(0.18);
             },
             () -> {
                 curseEnemySpeedMult += 0.16;
@@ -376,11 +396,11 @@ public class SpecialRoomSystem {
         pool.add(new Offer("crit", "Alma Efímera",
             "+0.45x daño crítico y +15% prob. crítica.",
             "Pierdes el 45% de tu HP actual.",
-            Rarity.LEGENDARY, new Color(115, 232, 255), 0, false, false, false,
+            Rarity.LEGENDARY, new Color(115, 232, 255), 0, false, false, false, false,
             () -> {
                 if (player != null) {
-                    player.critMult += 0.45;
-                    player.critChance = Math.min(0.90, player.critChance + 0.15);
+                    player.addCritMult(0.45);
+                    player.critChance = Math.min(MAX_CRIT_CHANCE, player.critChance + 0.15);
                 }
             },
             () -> {
@@ -393,11 +413,12 @@ public class SpecialRoomSystem {
         pool.add(new Offer("boots", "Ceniza Maldita",
             "+1 salto aéreo y -0.12s recarga de dash.",
             "Enemigos +15% HP y +10% vel.",
-            Rarity.EPIC, new Color(128, 255, 178), 0, false, false, false,
+            Rarity.EPIC, new Color(128, 255, 178), 0, false, false, false, false,
             () -> {
                 if (player != null) {
                     player.maxJumps++;
-                    player.dashMaxCooldown = Math.max(0.24, player.dashMaxCooldown - 0.12);
+                    player.dashMaxCooldown = Math.min(player.dashMaxCooldown,
+                        Math.max(MIN_DASH_COOLDOWN, player.dashMaxCooldown - 0.12));
                 }
             },
             () -> {
@@ -501,6 +522,11 @@ public class SpecialRoomSystem {
         if (currentRoom == RoomType.MERCHANT) {
             if (off.fullHealCheck && player != null && player.hp >= player.maxHp - 0.5) {
                 showStatus("¡Tu vida ya está al máximo!", new Color(255, 212, 96));
+                return ActionResult.none();
+            }
+            if (off.dmgBonusCapCheck && player != null
+                    && player.weaponDamageBonus >= MAX_WEAPON_DMG_BONUS - 0.001) {
+                showStatus("¡Tu bono de daño ya está al máximo!", new Color(255, 212, 96));
                 return ActionResult.none();
             }
             if (availableGold < off.goldCost) {

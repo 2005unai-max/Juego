@@ -1,714 +1,825 @@
 package cryptclimber.ui;
 
-import static cryptclimber.config.GameConfig.*;
+import static cryptclimber.config.GameConfig.HEIGHT;
+import static cryptclimber.config.GameConfig.WIDTH;
+import cryptclimber.config.GameConfig.Rarity;
+import cryptclimber.config.GameConfig.WeaponType;
 import cryptclimber.config.SettingsManager;
 import cryptclimber.model.Player;
 import cryptclimber.model.Relic;
-import java.awt.*;
+import java.awt.BasicStroke;
+import java.awt.Color;
+import java.awt.Font;
+import java.awt.FontMetrics;
+import java.awt.Graphics2D;
+import java.awt.Point;
+import java.awt.Polygon;
+import java.awt.Rectangle;
+import java.awt.RenderingHints;
+import java.awt.Shape;
+import java.awt.Stroke;
 import java.awt.event.KeyEvent;
 import java.util.ArrayList;
-import java.util.LinkedHashMap;
 import java.util.List;
-import java.util.Map;
+import java.util.Locale;
 
 public class BuildViewerOverlay {
 
-    private static final int RELIC_COLS = 2;
-    private static final int RELIC_ROWS = 5;
-    private static final int RELICS_PER_PAGE = RELIC_COLS * RELIC_ROWS;
-    private static final int SYNERGIES_PER_PAGE = 5;
-
-    private enum RightTab {
-        RELICS,
-        SYNERGIES
-    }
-
-    public static final class SynergyEntry {
+    public static class Entry {
+        public final String title;
+        public final String subtitle;
         public final String tag;
-        public final String name;
-        public final String summary;
         public final Color color;
-        public final boolean active;
+        public final boolean isCurse;
 
-        public SynergyEntry(String tag, String name, String summary, Color color, boolean active) {
-            this.tag = (tag == null) ? "" : tag;
-            this.name = (name == null) ? "" : name;
-            this.summary = (summary == null) ? "" : summary;
-            this.color = (color == null) ? new Color(115, 220, 255) : color;
-            this.active = active;
+        public Entry(String title, String subtitle, String tag, Color color, boolean isCurse) {
+            this.title = (title != null) ? title : "";
+            this.subtitle = (subtitle != null) ? subtitle : "";
+            this.tag = (tag != null) ? tag : (isCurse ? "MALDICIÓN" : "SINERGIA");
+            this.color = (color != null) ? color : (isCurse ? new Color(255, 92, 118) : new Color(255, 214, 64));
+            this.isCurse = isCurse;
         }
     }
 
-    /**
-     * Contenedor opcional para conectar clase, definitiva, sinergias y maldiciones
-     * sin acoplar esta interfaz a clases específicas de systems/ o world/.
-     */
-    public static final class BuildExtras {
-        public String heroClassName = "";
-        public String heroPassiveDesc = "";
-        public String ultimateName = "";
-        public String ultimateStatus = "";
-        public final List<SynergyEntry> synergies = new ArrayList<>();
-        public final List<String> activeCurses = new ArrayList<>();
-    }
+    public static class BuildExtras {
+        public final List<Entry> synergies = new ArrayList<>();
+        public final List<Entry> curses = new ArrayList<>();
 
-    private static final class RelicStack {
-        final String name;
-        final Rarity rarity;
-        final Color color;
-        int count = 1;
+        public String weaponFullName = null;
+        public String weaponDetail = null;
+        public String className = null;
+        public String ultStatus = null;
+        public String ultCostText = null;
+        public int ultUses = 0;
+        public boolean hasFloorShield = false;
+        public Boolean aegisReady = null; // null = sin Escudo Rúnico
+        public double aegisCooldownLeft = 0.0;
+        public int ricochetBounces = 0;
+        public double ricochetDmgMult = 0.0;
+        public double totalGoldBonusPct = Double.NaN;
 
-        RelicStack(String name, Rarity rarity, Color color) {
-            this.name = name;
-            this.rarity = rarity;
-            this.color = color;
+        public void clear() {
+            synergies.clear();
+            curses.clear();
+            weaponFullName = null;
+            weaponDetail = null;
+            className = null;
+            ultStatus = null;
+            ultCostText = null;
+            ultUses = 0;
+            hasFloorShield = false;
+            aegisReady = null;
+            aegisCooldownLeft = 0.0;
+            ricochetBounces = 0;
+            ricochetDmgMult = 0.0;
+            totalGoldBonusPct = Double.NaN;
+        }
+
+        public void addSynergy(String title, String subtitle, Color color) {
+            synergies.add(new Entry(title, subtitle, "SINERGIA", color, false));
+        }
+
+        public void addCurse(String title, String subtitle, Color color) {
+            curses.add(new Entry(title, subtitle, "MALDICIÓN", color, true));
+        }
+
+        public int totalEffects() {
+            return synergies.size() + curses.size();
         }
     }
+
+    private static final int RELICS_PER_PAGE = 8;
+    private static final int EFFECTS_PER_PAGE = 4;
+
+    // Márgenes seguros para que ningún borde se recorte dentro de 1000x640
+    private static final int MX = 24;
+    private static final int MY = 20;
+    private static final int MW = WIDTH - MX * 2;
+    private static final int MH = HEIGHT - MY * 2;
+
+    private static final int COL_Y = MY + 78;
+    private static final int LX = MX + 22;
+    private static final int LW = 358;
+    private static final int RX = LX + LW + 18;
+    private static final int RW = MW - (RX - MX) - 22;
+
+    private final Rectangle closeXBtn = new Rectangle(MX + MW - 48, MY + 14, 34, 32);
+    private final Rectangle closeFooterBtn = new Rectangle(MX + MW - 216, MY + MH - 50, 194, 34);
+    private final Rectangle tabRelicsBtn = new Rectangle(RX, COL_Y, (RW - 16) / 2, 34);
+    private final Rectangle tabSynergiesBtn = new Rectangle(RX + (RW - 16) / 2 + 16, COL_Y, RW - (RW - 16) / 2 - 16, 34);
+    private final Rectangle prevPageBtn = new Rectangle(RX + RW / 2 - 96, COL_Y + 394, 42, 32);
+    private final Rectangle nextPageBtn = new Rectangle(RX + RW / 2 + 54, COL_Y + 394, 42, 32);
+
+    private static final Font FONT_TITLE = new Font("Monospaced", Font.BOLD, 28);
+    private static final Font FONT_HDR = new Font("Monospaced", Font.BOLD, 12);
+    private static final Font FONT_HDR_SM = new Font("Monospaced", Font.BOLD, 11);
+    private static final Font FONT_BODY = new Font("Monospaced", Font.PLAIN, 12);
+    private static final Font FONT_BODY_BOLD = new Font("Monospaced", Font.BOLD, 12);
+    private static final Font FONT_WEAPON = new Font("Monospaced", Font.BOLD, 17);
+    private static final Font FONT_CARD_TITLE = new Font("Monospaced", Font.BOLD, 13);
+    private static final Font FONT_CARD_DESC = new Font("Monospaced", Font.PLAIN, 11);
+    private static final Font FONT_CHIP = new Font("Monospaced", Font.BOLD, 10);
+
+    private static final BasicStroke STROKE_1 = new BasicStroke(1f);
+    private static final BasicStroke STROKE_1_8 = new BasicStroke(1.8f);
+    private static final BasicStroke STROKE_2_4 = new BasicStroke(2.4f);
 
     private boolean open = false;
-    private RightTab tab = RightTab.RELICS;
-    private boolean rarePlusOnly = false;
+    private int activeTab = 0; // 0 = Reliquias, 1 = Sinergias y Maldiciones
     private int page = 0;
+    private int lastTotalPages = 1;
+    private int lastRelicCount = 0;
+    private int lastEffectCount = 0;
+    private final Point hoverPos = new Point(-1, -1);
 
-    private int hoveredSlot = -1;
-    private int mouseX = -1, mouseY = -1;
-
-    // Layout dinámico
-    private final Rectangle panelRect = new Rectangle();
-    private final Rectangle closeXBtn = new Rectangle();
-    private final Rectangle tabRelicsBtn = new Rectangle();
-    private final Rectangle tabSynergiesBtn = new Rectangle();
-    private final Rectangle filterBtn = new Rectangle();
-    private final Rectangle prevPageBtn = new Rectangle();
-    private final Rectangle nextPageBtn = new Rectangle();
-    private final Rectangle closeBtn = new Rectangle();
-    private final Rectangle leftColRect = new Rectangle();
-    private final Rectangle rightColRect = new Rectangle();
-    private final Rectangle contentRect = new Rectangle();
-
-    public BuildViewerOverlay() {
-        updateLayout();
-    }
-
-    private void updateLayout() {
-        int panelW = Math.min(920, WIDTH - 40);
-        int panelH = Math.min(548, HEIGHT - 44);
-        int px = (WIDTH - panelW) / 2;
-        int py = (HEIGHT - panelH) / 2;
-        panelRect.setBounds(px, py, panelW, panelH);
-
-        closeXBtn.setBounds(px + panelW - 44, py + 12, 30, 30);
-
-        int colY = py + 72;
-        int colH = panelH - 134;
-        int leftW = 356;
-        leftColRect.setBounds(px + 20, colY, leftW, colH);
-
-        int rightX = px + 20 + leftW + 18;
-        int rightW = panelW - 40 - leftW - 18;
-        rightColRect.setBounds(rightX, colY, rightW, colH);
-
-        tabRelicsBtn.setBounds(rightX, colY, 152, 32);
-        tabSynergiesBtn.setBounds(rightX + 158, colY, 166, 32);
-        filterBtn.setBounds(rightX + rightW - 142, colY, 142, 32);
-
-        contentRect.setBounds(rightX, colY + 42, rightW, colH - 80);
-
-        int pagY = colY + colH - 30;
-        prevPageBtn.setBounds(rightX, pagY, 38, 28);
-        nextPageBtn.setBounds(rightX + 108, pagY, 38, 28);
-
-        closeBtn.setBounds(px + panelW - 192, py + panelH - 46, 172, 34);
-    }
-
-    // =========================================================================
-    // ESTADO Y CONTROL
-    // =========================================================================
     public boolean isOpen() {
         return open;
     }
 
     public void open() {
-        updateLayout();
         open = true;
-        hoveredSlot = -1;
+        page = 0;
     }
 
     public void close() {
         open = false;
-        hoveredSlot = -1;
+        hoverPos.setLocation(-1, -1);
     }
 
-    public void toggle() {
-        if (open) close();
-        else open();
-    }
-
-    public boolean handleKeyPress(int keyCode) {
-        if (!open) return false;
-
+    public void handleKeyPress(int keyCode) {
+        if (!open) return;
         if (keyCode == KeyEvent.VK_ESCAPE || keyCode == KeyEvent.VK_TAB) {
             close();
-            return true;
-        }
-        if (keyCode == KeyEvent.VK_1 || keyCode == KeyEvent.VK_Q) {
-            tab = RightTab.RELICS;
+        } else if (keyCode == KeyEvent.VK_1) {
+            activeTab = 0;
             page = 0;
-            hoveredSlot = -1;
-            return true;
-        }
-        if (keyCode == KeyEvent.VK_2 || keyCode == KeyEvent.VK_E) {
-            tab = RightTab.SYNERGIES;
+        } else if (keyCode == KeyEvent.VK_2) {
+            activeTab = 1;
             page = 0;
-            hoveredSlot = -1;
-            return true;
-        }
-        if (keyCode == KeyEvent.VK_F && tab == RightTab.RELICS) {
-            rarePlusOnly = !rarePlusOnly;
-            page = 0;
-            hoveredSlot = -1;
-            return true;
-        }
-        if (keyCode == KeyEvent.VK_LEFT || keyCode == KeyEvent.VK_A) {
+        } else if (keyCode == KeyEvent.VK_LEFT || keyCode == KeyEvent.VK_A || keyCode == KeyEvent.VK_UP) {
             if (page > 0) page--;
-            return true;
+        } else if (keyCode == KeyEvent.VK_RIGHT || keyCode == KeyEvent.VK_D || keyCode == KeyEvent.VK_DOWN) {
+            if (page + 1 < lastTotalPages) page++;
         }
-        if (keyCode == KeyEvent.VK_RIGHT || keyCode == KeyEvent.VK_D) {
-            page++;
-            return true;
-        }
-        return true;
     }
 
-    public boolean handleMouseClick(int mx, int my) {
-        if (!open) return false;
-        updateLayout();
-
-        if (!panelRect.contains(mx, my) || closeXBtn.contains(mx, my) || closeBtn.contains(mx, my)) {
-            close();
-            return true;
-        }
-        if (tabRelicsBtn.contains(mx, my)) {
-            tab = RightTab.RELICS;
-            page = 0;
-            hoveredSlot = -1;
-            return true;
-        }
-        if (tabSynergiesBtn.contains(mx, my)) {
-            tab = RightTab.SYNERGIES;
-            page = 0;
-            hoveredSlot = -1;
-            return true;
-        }
-        if (tab == RightTab.RELICS && filterBtn.contains(mx, my)) {
-            rarePlusOnly = !rarePlusOnly;
-            page = 0;
-            hoveredSlot = -1;
-            return true;
-        }
-        if (prevPageBtn.contains(mx, my)) {
-            if (page > 0) page--;
-            return true;
-        }
-        if (nextPageBtn.contains(mx, my)) {
-            page++;
-            return true;
-        }
-        return true;
-    }
-
-    public void handleMouseMove(int mx, int my) {
-        this.mouseX = mx;
-        this.mouseY = my;
-        hoveredSlot = -1;
+    public void handleMouseClick(int x, int y) {
         if (!open) return;
-        updateLayout();
-
-        if (tab == RightTab.RELICS) {
-            for (int i = 0; i < RELICS_PER_PAGE; i++) {
-                if (getRelicCardBounds(i).contains(mx, my)) {
-                    hoveredSlot = i;
-                    break;
-                }
-            }
+        if (closeXBtn.contains(x, y) || closeFooterBtn.contains(x, y)) {
+            close();
+            return;
+        }
+        if (tabRelicsBtn.contains(x, y)) {
+            activeTab = 0;
+            page = 0;
+            return;
+        }
+        if (tabSynergiesBtn.contains(x, y)) {
+            activeTab = 1;
+            page = 0;
+            return;
+        }
+        if (prevPageBtn.contains(x, y) && page > 0) {
+            page--;
+            return;
+        }
+        if (nextPageBtn.contains(x, y) && page + 1 < lastTotalPages) {
+            page++;
         }
     }
 
-    public boolean handleMouseWheel(int wheelRotation) {
-        if (!open) return false;
-        if (wheelRotation > 0) page++;
+    public void handleMouseMove(int x, int y) {
+        hoverPos.setLocation(x, y);
+    }
+
+    public void handleMouseWheel(int wheelRotation) {
+        if (!open || wheelRotation == 0) return;
+        int count = (activeTab == 0) ? lastRelicCount : lastEffectCount;
+        int perPage = (activeTab == 0) ? RELICS_PER_PAGE : EFFECTS_PER_PAGE;
+        int totalPages = Math.max(1, (count + perPage - 1) / perPage);
+        lastTotalPages = totalPages;
+        if (wheelRotation > 0 && page + 1 < totalPages) page++;
         else if (wheelRotation < 0 && page > 0) page--;
-        return true;
     }
 
-    private Rectangle getRelicCardBounds(int slotIndex) {
-        int col = slotIndex % RELIC_COLS;
-        int row = slotIndex / RELIC_COLS;
-        int gapX = 10;
-        int gapY = 8;
-        int cardW = (contentRect.width - gapX) / RELIC_COLS;
-        int cardH = 56;
-        return new Rectangle(
-            contentRect.x + col * (cardW + gapX),
-            contentRect.y + 4 + row * (cardH + gapY),
-            cardW,
-            cardH
-        );
-    }
-
-    // =========================================================================
-    // RENDERIZADO
-    // =========================================================================
-    public void render(Graphics2D g, Player p, WeaponType weapon, int floorNum,
+    public void render(Graphics2D g, Player player, WeaponType weapon, int floor,
                        String modeLabel, String seedCode, BuildExtras extras,
                        double animTime, SettingsManager settings) {
-        if (!open || p == null) return;
-        updateLayout();
+        if (!open || player == null) return;
 
+        g.setRenderingHint(RenderingHints.KEY_TEXT_ANTIALIASING, RenderingHints.VALUE_TEXT_ANTIALIAS_ON);
+        WeaponType safeWeapon = (weapon != null) ? weapon : WeaponType.SWORD;
+        BuildExtras safeExtras = (extras != null) ? extras : new BuildExtras();
         boolean hc = (settings != null && settings.isHighContrastCards());
-        Color gold = tint(new Color(255, 214, 64), settings);
-        Color cyan = tint(new Color(70, 240, 255), settings);
-        Color green = tint(new Color(90, 255, 160), settings);
-        Color red = tint(new Color(255, 105, 120), settings);
 
-        g.setColor(new Color(6, 6, 14, 224));
+        Color cyan = cb(settings, new Color(70, 240, 255));
+        Color gold = cb(settings, new Color(255, 214, 64));
+        Color green = cb(settings, new Color(90, 255, 160));
+        Color red = cb(settings, new Color(235, 72, 92));
+
+        // Fondo oscurecido
+        g.setColor(new Color(6, 5, 14, 216));
         g.fillRect(0, 0, WIDTH, HEIGHT);
 
         // Panel principal
-        g.setColor(hc ? new Color(14, 13, 22) : new Color(22, 19, 36));
-        g.fillRoundRect(panelRect.x, panelRect.y, panelRect.width, panelRect.height, 16, 16);
+        g.setColor(hc ? new Color(13, 12, 22) : new Color(19, 17, 32));
+        g.fillRoundRect(MX, MY, MW, MH, 16, 16);
+        Stroke oldStroke = g.getStroke();
+        try {
+            g.setColor(cyan);
+            g.setStroke(STROKE_2_4);
+            g.drawRoundRect(MX, MY, MW, MH, 16, 16);
+        } finally {
+            g.setStroke(oldStroke);
+        }
+
+        // Cabecera
+        g.setFont(FONT_TITLE);
         g.setColor(cyan);
-        g.setStroke(new BasicStroke(hc ? 3f : 2f));
-        g.drawRoundRect(panelRect.x, panelRect.y, panelRect.width, panelRect.height, 16, 16);
-        g.setStroke(new BasicStroke(1f));
+        drawCenteredIn(g, "RESUMEN DE BUILD", MX, MW, MY + 38);
 
-        // Título y subtítulo
-        g.setFont(new Font("Monospaced", Font.BOLD, 24));
-        g.setColor(cyan);
-        String title = "RESUMEN DE BUILD";
-        FontMetrics tfm = g.getFontMetrics();
-        g.drawString(title, panelRect.x + (panelRect.width - tfm.stringWidth(title)) / 2, panelRect.y + 34);
+        g.setFont(FONT_BODY_BOLD);
+        g.setColor(new Color(195, 204, 226));
+        String safeMode = (modeLabel != null && !modeLabel.isEmpty()) ? modeLabel : "NORM";
+        String safeSeed = (seedCode != null && !seedCode.isEmpty()) ? seedCode : "----";
+        drawCenteredIn(g, "Piso " + floor + "  •  Modo: " + safeMode + "  •  Semilla: #" + safeSeed,
+            MX, MW, MY + 60);
 
-        g.setFont(new Font("Monospaced", Font.BOLD, 12));
-        g.setColor(new Color(185, 195, 225));
-        String mode = (modeLabel == null || modeLabel.isEmpty()) ? "Normal" : modeLabel;
-        String seed = (seedCode == null || seedCode.isEmpty()) ? "------" : seedCode;
-        String sub = "Piso " + floorNum + "   •   Modo: " + mode + "   •   Semilla: #" + seed;
-        FontMetrics sfm = g.getFontMetrics();
-        g.drawString(sub, panelRect.x + (panelRect.width - sfm.stringWidth(sub)) / 2, panelRect.y + 56);
+        drawButton(g, closeXBtn, "X", new Color(72, 28, 42), red, FONT_HDR, settings);
 
-        drawBtn(g, closeXBtn, "X", new Color(56, 30, 42), red, 14, false);
+        // Columna izquierda: arma y estadísticas
+        drawWeaponCard(g, player, safeWeapon, safeExtras, animTime, settings, hc);
+        drawStatsCard(g, player, safeWeapon, safeExtras, settings, hc, gold, cyan, green);
 
-        // Columna izquierda: Arma y estadísticas
-        drawLeftColumn(g, p, weapon, extras, hc, gold, cyan, green, settings);
+        // Columna derecha: pestañas
+        lastRelicCount = player.activeRelics.size();
+        lastEffectCount = safeExtras.totalEffects();
 
-        // Columna derecha: Reliquias y sinergias
-        drawRightColumn(g, p, extras, animTime, hc, gold, cyan, green, red, settings);
+        String effectsTabLabel = safeExtras.curses.isEmpty()
+            ? ("SINERGIAS (" + lastEffectCount + ")")
+            : ("SIN./MALD. (" + lastEffectCount + ")");
+        drawTabButton(g, tabRelicsBtn, "RELIQUIAS (" + lastRelicCount + ")", activeTab == 0, gold, cyan, settings);
+        drawTabButton(g, tabSynergiesBtn, effectsTabLabel, activeTab == 1, gold, cyan, settings);
 
-        // Barra inferior: conteo por rareza + cerrar
-        drawRaritySummary(g, p, panelRect.x + 20, panelRect.y + panelRect.height - 23, settings);
-        drawBtn(g, closeBtn, "CERRAR [TAB/ESC]", new Color(48, 42, 68), new Color(195, 200, 225), 12, false);
+        Rectangle contentBox = new Rectangle(RX, COL_Y + 46, RW, 336);
+        g.setColor(hc ? new Color(16, 15, 26) : new Color(24, 22, 40));
+        g.fillRoundRect(contentBox.x, contentBox.y, contentBox.width, contentBox.height, 12, 12);
+        try {
+            g.setColor(new Color(86, 98, 134));
+            g.setStroke(STROKE_1_8);
+            g.drawRoundRect(contentBox.x, contentBox.y, contentBox.width, contentBox.height, 12, 12);
+        } finally {
+            g.setStroke(oldStroke);
+        }
+
+        if (activeTab == 0) {
+            drawRelicsTab(g, contentBox, player.activeRelics, settings, hc);
+        } else {
+            drawEffectsTab(g, contentBox, safeExtras, settings, hc);
+        }
+
+        // Paginación
+        drawButton(g, prevPageBtn, "<", page > 0 ? new Color(46, 44, 72) : new Color(28, 26, 42),
+            page > 0 ? new Color(165, 180, 220) : new Color(75, 78, 98), FONT_HDR, settings);
+        g.setFont(FONT_BODY_BOLD);
+        g.setColor(Color.WHITE);
+        String pageStr = (page + 1) + " / " + lastTotalPages;
+        drawCenteredIn(g, pageStr, prevPageBtn.x + prevPageBtn.width,
+            nextPageBtn.x - (prevPageBtn.x + prevPageBtn.width), prevPageBtn.y + 21);
+        drawButton(g, nextPageBtn, ">", page + 1 < lastTotalPages ? new Color(46, 44, 72) : new Color(28, 26, 42),
+            page + 1 < lastTotalPages ? new Color(165, 180, 220) : new Color(75, 78, 98), FONT_HDR, settings);
+
+        // Pie inferior: recuento por rareza y cierre
+        drawRaritySummary(g, player.activeRelics, LX, MY + MH - 28, settings);
+        drawButton(g, closeFooterBtn, "CERRAR [TAB/ESC]",
+            new Color(38, 36, 58), new Color(195, 205, 232), FONT_HDR, settings);
     }
 
-    private void drawLeftColumn(Graphics2D g, Player p, WeaponType weapon, BuildExtras extras,
-                                boolean hc, Color gold, Color cyan, Color green, SettingsManager settings) {
-        int lx = leftColRect.x;
-        int ly = leftColRect.y;
-        int lw = leftColRect.width;
-
-        // Tarjeta de arma
+    private void drawWeaponCard(Graphics2D g, Player p, WeaponType weapon, BuildExtras extras,
+                                double animTime, SettingsManager settings, boolean hc) {
         Rarity wr = p.getWeaponRarity();
-        Color wrCol = tint(wr.color, settings);
-        int weaponH = 98;
-        g.setColor(hc ? new Color(18, 16, 28) : wr.bg);
-        g.fillRoundRect(lx, ly, lw, weaponH, 12, 12);
-        g.setColor(wrCol);
-        g.setStroke(new BasicStroke(2.2f));
-        g.drawRoundRect(lx, ly, lw, weaponH, 12, 12);
-        g.setStroke(new BasicStroke(1f));
+        Color wrCol = cb(settings, wr.color);
+        Rectangle r = new Rectangle(LX, COL_Y, LW, 108);
 
-        g.setFont(new Font("Monospaced", Font.BOLD, 11));
-        g.setColor(wrCol);
-        g.drawString("ARMA EQUIPADA  •  " + wr.label, lx + 14, ly + 22);
-        drawStars(g, lx + lw - 62, ly + 18, wr.stars, wrCol);
+        g.setColor(hc ? new Color(20, 18, 30) : new Color(34, 30, 44));
+        g.fillRoundRect(r.x, r.y, r.width, r.height, 12, 12);
+        Stroke oldStroke = g.getStroke();
+        try {
+            g.setColor(wrCol);
+            g.setStroke(STROKE_2_4);
+            g.drawRoundRect(r.x, r.y, r.width, r.height, 12, 12);
+        } finally {
+            g.setStroke(oldStroke);
+        }
 
-        g.setFont(new Font("Monospaced", Font.BOLD, 16));
-        g.setColor(Color.WHITE);
-        String wName = p.getWeaponFullName(weapon);
-        g.drawString(truncate(g.getFontMetrics(), wName, lw - 28), lx + 14, ly + 48);
+        Shape oldClip = g.getClip();
+        g.clipRect(r.x + 2, r.y + 2, r.width - 4, r.height - 4);
+        try {
+            g.setFont(FONT_CHIP);
+            g.setColor(wrCol);
+            g.drawString("ARMA EQUIPADA  •  " + wr.label, r.x + 14, r.y + 22);
+            drawStars(g, r.x + r.width - 88, r.y + 18, wr.stars, wrCol, 15, 5.5, 2.5);
 
-        g.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        g.setColor(new Color(210, 218, 238));
-        g.drawString("Nv." + p.weaponLevel + "  •  Forjas: " + p.weaponForgeCount
-            + "  •  Sig.: " + p.getForgeCost() + "G", lx + 14, ly + 70);
-
-        g.setFont(new Font("Monospaced", Font.BOLD, 11));
-        g.setColor(gold);
-        String wMode = (weapon == WeaponType.SWORD)
-            ? String.format("Espada 360° (%.0f px)", p.swordRange)
-            : String.format("Ballesta (%d proy. • perf. %d)", 1 + p.extraProjectiles, p.boltPierce);
-        g.drawString(wMode, lx + 14, ly + 88);
-
-        // Caja de estadísticas
-        int sy = ly + weaponH + 8;
-        int sh = leftColRect.height - weaponH - 8;
-        g.setColor(hc ? new Color(18, 16, 28) : new Color(28, 24, 44));
-        g.fillRoundRect(lx, sy, lw, sh, 12, 12);
-        g.setColor(new Color(86, 94, 134));
-        g.drawRoundRect(lx, sy, lw, sh, 12, 12);
-
-        g.setFont(new Font("Monospaced", Font.BOLD, 12));
-        g.setColor(gold);
-        g.drawString("ESTADÍSTICAS DE PARTIDA", lx + 14, sy + 22);
-
-        String dmgStr = (settings != null)
-            ? settings.formatDamage(p.weaponDamage)
-            : Long.toString(Math.round(p.weaponDamage));
-
-        int y0 = sy + 46;
-        int step = 21;
-        drawStatLine(g, lx + 14, y0, lw - 28, "Vida actual",
-            String.format("%d / %d HP", (int) Math.ceil(p.hp), (int) p.maxHp), green); y0 += step;
-        drawStatLine(g, lx + 14, y0, lw - 28, "Regeneración",
-            String.format("+%.2f HP/s", p.hpRegen), green); y0 += step;
-        drawStatLine(g, lx + 14, y0, lw - 28, "Daño / Recarga",
-            String.format("%s  •  %.2fs", dmgStr, p.attackInterval), Color.WHITE); y0 += step;
-        drawStatLine(g, lx + 14, y0, lw - 28, "Crítico",
-            String.format("%d%%  (x%.2f)", (int) Math.round(p.critChance * 100), p.critMult), gold); y0 += step;
-        drawStatLine(g, lx + 14, y0, lw - 28, "Velocidad / Saltos",
-            String.format("%.0f  •  %dx", p.playerSpeed, p.maxJumps), cyan); y0 += step;
-        drawStatLine(g, lx + 14, y0, lw - 28, "Dash / Bonus oro",
-            String.format("%.2fs  •  +%d%%", p.dashMaxCooldown, (int) Math.round(p.runGoldBonus * 100)), cyan); y0 += step;
-        drawStatLine(g, lx + 14, y0, lw - 28, "Oro / Bajas / Combo",
-            String.format("%dG • %d • x%d", p.runGold, p.kills, p.runBestCombo), gold);
-
-        int divY = y0 + 12;
-        g.setColor(new Color(58, 62, 92));
-        g.drawLine(lx + 14, divY, lx + lw - 14, divY);
-
-        int ey = divY + 18;
-        g.setFont(new Font("Monospaced", Font.BOLD, 11));
-        g.setColor(cyan);
-        g.drawString("EFECTOS Y ESTADO", lx + 14, ey);
-        ey += 16;
-
-        if (extras != null && extras.heroClassName != null && !extras.heroClassName.isEmpty()) {
-            g.setFont(new Font("Monospaced", Font.BOLD, 11));
+            String wName = (extras.weaponFullName != null && !extras.weaponFullName.isEmpty())
+                ? extras.weaponFullName
+                : p.getWeaponFullName(weapon);
+            g.setFont(FONT_WEAPON);
             g.setColor(Color.WHITE);
-            String cls = "Clase: " + extras.heroClassName;
-            if (extras.heroPassiveDesc != null && !extras.heroPassiveDesc.isEmpty()) {
-                cls += " — " + extras.heroPassiveDesc;
+            g.drawString(fitText(g.getFontMetrics(), wName, r.width - 28), r.x + 14, r.y + 50);
+
+            String forgeInfo = p.isMaxWeaponLevel()
+                ? "Nv." + p.weaponLevel + "  •  Forjas: " + p.weaponForgeCount + "  •  MÁX"
+                : "Nv." + p.weaponLevel + "  •  Forjas: " + p.weaponForgeCount + "  •  Sig.: " + p.getForgeCost() + "G";
+            g.setFont(FONT_BODY);
+            g.setColor(new Color(205, 212, 232));
+            g.drawString(fitText(g.getFontMetrics(), forgeInfo, r.width - 28), r.x + 14, r.y + 74);
+
+            String detail;
+            if (extras.weaponDetail != null && !extras.weaponDetail.isEmpty()) {
+                detail = extras.weaponDetail;
+            } else if (weapon == WeaponType.RANGED) {
+                detail = "Ballesta (" + (1 + p.extraProjectiles) + " proy. • perf. " + p.boltPierce + ")";
+            } else {
+                detail = "Espada (radio " + (int) Math.round(p.swordRange) + " px)";
             }
-            g.drawString(truncate(g.getFontMetrics(), cls, lw - 28), lx + 14, ey);
-            ey += 16;
+            g.setFont(FONT_HDR_SM);
+            g.setColor(wrCol);
+            g.drawString(fitText(g.getFontMetrics(), detail, r.width - 28), r.x + 14, r.y + 96);
+        } finally {
+            g.setClip(oldClip);
         }
-        if (extras != null && extras.ultimateName != null && !extras.ultimateName.isEmpty()) {
-            g.setFont(new Font("Monospaced", Font.PLAIN, 11));
+    }
+
+    private void drawStatsCard(Graphics2D g, Player p, WeaponType weapon, BuildExtras extras,
+                               SettingsManager settings, boolean hc, Color gold, Color cyan, Color green) {
+        Rectangle r = new Rectangle(LX, COL_Y + 120, LW, 306);
+        g.setColor(hc ? new Color(16, 15, 26) : new Color(24, 22, 40));
+        g.fillRoundRect(r.x, r.y, r.width, r.height, 12, 12);
+        Stroke oldStroke = g.getStroke();
+        try {
+            g.setColor(new Color(86, 98, 134));
+            g.setStroke(STROKE_1_8);
+            g.drawRoundRect(r.x, r.y, r.width, r.height, 12, 12);
+        } finally {
+            g.setStroke(oldStroke);
+        }
+
+        Shape oldClip = g.getClip();
+        g.clipRect(r.x + 2, r.y + 2, r.width - 4, r.height - 4);
+        try {
+            g.setFont(FONT_HDR);
             g.setColor(gold);
-            String ult = "ULT: " + extras.ultimateName
-                + (extras.ultimateStatus == null || extras.ultimateStatus.isEmpty() ? "" : " (" + extras.ultimateStatus + ")");
-            g.drawString(truncate(g.getFontMetrics(), ult, lw - 28), lx + 14, ey);
-            ey += 18;
-        }
+            g.drawString("ESTADÍSTICAS DE PARTIDA", r.x + 14, r.y + 24);
 
-        // Pastillas de efectos pasivos activos en Player
-        List<String> effects = new ArrayList<>();
-        List<Color> effectCols = new ArrayList<>();
-        if (p.fireBlade) {
-            String burn = (settings != null) ? settings.formatDamage(p.burnDamage) : Long.toString(Math.round(p.burnDamage));
-            effects.add("Quemadura " + burn + "/t");
-            effectCols.add(tint(new Color(255, 145, 50), settings));
-        }
-        if (p.lightningDash) {
-            effects.add("Dash Rayo " + Math.round(p.lightningDashMult * 100) + "%");
-            effectCols.add(cyan);
-        }
-        if (p.vampirism) {
-            effects.add("Vamp +" + Math.round(p.vampHeal) + "/" + p.vampInterval + " bajas");
-            effectCols.add(green);
-        }
-        if (weapon == WeaponType.RANGED && p.boltSpeed > 0) {
-            effects.add("Vel. proy. " + Math.round(p.boltSpeed));
-            effectCols.add(new Color(180, 195, 235));
-        }
+            String dmgStr = (settings != null) ? settings.formatDamage(p.weaponDamage)
+                : String.valueOf((int) Math.round(p.weaponDamage));
+            double goldPct = !Double.isNaN(extras.totalGoldBonusPct)
+                ? extras.totalGoldBonusPct
+                : p.runGoldBonus * 100.0;
 
-        if (effects.isEmpty()) {
-            g.setFont(new Font("Monospaced", Font.PLAIN, 11));
-            g.setColor(Color.GRAY);
-            g.drawString("Sin efectos elementales activos todavía.", lx + 14, ey + 6);
-        } else {
-            g.setFont(new Font("Monospaced", Font.BOLD, 11));
-            FontMetrics fm = g.getFontMetrics();
-            int chipX = lx + 14;
-            int chipY = ey;
-            int maxBottom = sy + sh - 22;
-            for (int i = 0; i < effects.size(); i++) {
-                String txt = effects.get(i);
-                Color ec = effectCols.get(i);
-                int cw = fm.stringWidth(txt) + 14;
-                if (chipX + cw > lx + lw - 14) {
-                    chipX = lx + 14;
-                    chipY += 22;
-                }
-                if (chipY > maxBottom) break;
-                g.setColor(new Color(ec.getRed(), ec.getGreen(), ec.getBlue(), 38));
-                g.fillRoundRect(chipX, chipY - 12, cw, 18, 6, 6);
-                g.setColor(ec);
-                g.drawRoundRect(chipX, chipY - 12, cw, 18, 6, 6);
-                g.drawString(txt, chipX + 7, chipY + 1);
-                chipX += cw + 6;
-            }
-        }
-    }
+            int y = r.y + 49;
+            int step = 21;
+            drawStatRow(g, r, y, "Vida actual",
+                (int) Math.ceil(Math.max(0, p.hp)) + " / " + (int) Math.round(p.maxHp) + " HP", green); y += step;
+            drawStatRow(g, r, y, "Regeneración",
+                String.format(Locale.US, "+%.2f HP/s", p.hpRegen), green); y += step;
+            drawStatRow(g, r, y, "Daño / Recarga",
+                String.format(Locale.US, "%s  •  %.2fs", dmgStr, p.attackInterval), Color.WHITE); y += step;
+            drawStatRow(g, r, y, "Crítico",
+                String.format(Locale.US, "%d%%  (x%.2f)", (int) Math.round(p.critChance * 100), p.critMult), gold); y += step;
+            drawStatRow(g, r, y, "Velocidad / Saltos",
+                (int) Math.round(p.playerSpeed) + "  •  " + p.maxJumps + "x", cyan); y += step;
+            drawStatRow(g, r, y, "Dash / Bonus oro",
+                String.format(Locale.US, "%.2fs  •  +%d%%", p.dashMaxCooldown, (int) Math.round(goldPct)), cyan); y += step;
+            drawStatRow(g, r, y, "Oro / Bajas / Combo",
+                p.runGold + "G  •  " + p.kills + "  •  x" + p.runBestCombo, gold); y += step;
 
-    private void drawRightColumn(Graphics2D g, Player p, BuildExtras extras, double animTime,
-                                 boolean hc, Color gold, Color cyan, Color green, Color red,
-                                 SettingsManager settings) {
-        int extraCount = (extras == null) ? 0 : (extras.synergies.size() + extras.activeCurses.size());
-
-        drawBtn(g, tabRelicsBtn, "RELIQUIAS (" + p.activeRelics.size() + ")",
-            tab == RightTab.RELICS ? new Color(34, 62, 86) : new Color(30, 28, 48),
-            tab == RightTab.RELICS ? cyan : new Color(86, 94, 134), 12, tab == RightTab.RELICS);
-
-        drawBtn(g, tabSynergiesBtn, "SINERGIAS (" + extraCount + ")",
-            tab == RightTab.SYNERGIES ? new Color(56, 40, 86) : new Color(30, 28, 48),
-            tab == RightTab.SYNERGIES ? gold : new Color(86, 94, 134), 12, tab == RightTab.SYNERGIES);
-
-        if (tab == RightTab.RELICS) {
-            drawBtn(g, filterBtn, rarePlusOnly ? "[F] RARA+" : "[F] TODAS",
-                rarePlusOnly ? new Color(54, 42, 86) : new Color(30, 28, 48),
-                rarePlusOnly ? tint(Rarity.RARE.color, settings) : new Color(110, 120, 160), 11, rarePlusOnly);
-        }
-
-        int totalPages = 1;
-        String hoverInfo = "";
-
-        if (tab == RightTab.RELICS) {
-            List<RelicStack> stacks = buildRelicStacks(p);
-            totalPages = Math.max(1, (stacks.size() + RELICS_PER_PAGE - 1) / RELICS_PER_PAGE);
-            if (page >= totalPages) page = totalPages - 1;
-
-            if (stacks.isEmpty()) {
-                drawEmptyRightBox(g, hc,
-                    p.activeRelics.isEmpty()
-                        ? "Todavía no has recogido reliquias en esta partida."
-                        : "No hay reliquias Raras o superiores todavía.",
-                    "Usa el Altar al completar un piso para añadir reliquias a tu build.");
+            String extraLabel;
+            String extraVal;
+            if (extras.className != null && !extras.className.isEmpty()) {
+                extraLabel = "Clase / Ultimate";
+                String u = (extras.ultStatus != null && !extras.ultStatus.isEmpty())
+                    ? extras.ultStatus
+                    : ("Usos: " + extras.ultUses);
+                extraVal = extras.className + "  •  " + u;
+            } else if (extras.ultCostText != null && !extras.ultCostText.isEmpty()) {
+                extraLabel = "Ultimate";
+                extraVal = extras.ultCostText;
             } else {
-                int start = page * RELICS_PER_PAGE;
-                for (int i = 0; i < RELICS_PER_PAGE; i++) {
-                    int idx = start + i;
-                    if (idx >= stacks.size()) break;
-                    RelicStack st = stacks.get(idx);
-                    Rectangle card = getRelicCardBounds(i);
-                    boolean hover = (i == hoveredSlot);
-                    Color rc = tint(st.rarity.color, settings);
-
-                    g.setColor(hc ? new Color(18, 16, 28) : (hover ? st.rarity.bg.brighter() : st.rarity.bg));
-                    g.fillRoundRect(card.x, card.y, card.width, card.height, 10, 10);
-                    g.setColor(rc);
-                    g.setStroke(new BasicStroke(hover ? 2.5f : 1.6f));
-                    g.drawRoundRect(card.x, card.y, card.width, card.height, 10, 10);
-                    g.setStroke(new BasicStroke(1f));
-
-                    // Gema / icono de rareza
-                    g.setColor(new Color(14, 12, 24, 185));
-                    g.fillRoundRect(card.x + 8, card.y + 10, 36, 36, 8, 8);
-                    g.setColor(tint(st.color, settings));
-                    g.fillOval(card.x + 17, card.y + 19, 18, 18);
-                    g.setColor(Color.WHITE);
-                    g.drawOval(card.x + 17, card.y + 19, 18, 18);
-
-                    g.setFont(new Font("Monospaced", Font.BOLD, 12));
-                    g.setColor(st.rarity == Rarity.COMMON ? Color.WHITE : rc);
-                    int textW = card.width - (st.count > 1 ? 92 : 56);
-                    g.drawString(truncate(g.getFontMetrics(), st.name, textW), card.x + 52, card.y + 24);
-
-                    g.setFont(new Font("Monospaced", Font.PLAIN, 10));
-                    g.setColor(new Color(195, 204, 228));
-                    g.drawString(st.rarity.label + String.format(" • x%.2f", st.rarity.mult), card.x + 52, card.y + 42);
-
-                    if (st.count > 1) {
-                        g.setFont(new Font("Monospaced", Font.BOLD, 13));
-                        g.setColor(gold);
-                        String cnt = "x" + st.count;
-                        FontMetrics cfm = g.getFontMetrics();
-                        g.drawString(cnt, card.x + card.width - cfm.stringWidth(cnt) - 10, card.y + 33);
-                    }
-
-                    if (hover) {
-                        hoverInfo = st.name + " [" + st.rarity.label + "] x" + st.count;
-                    }
-                }
+                extraLabel = "Rebotes activos";
+                extraVal = extras.ricochetBounces > 0
+                    ? ("x" + extras.ricochetBounces + (extras.ricochetDmgMult > 0
+                        ? String.format(Locale.US, " (%d%%)", (int) Math.round(extras.ricochetDmgMult * 100)) : ""))
+                    : "Ninguno";
             }
-        } else {
-            List<SynergyEntry> combined = new ArrayList<>();
-            if (extras != null) {
-                combined.addAll(extras.synergies);
-                for (String curse : extras.activeCurses) {
-                    if (curse == null || curse.trim().isEmpty()) continue;
-                    combined.add(new SynergyEntry("MALD.", curse, "Modificador activo de sala especial", red, true));
-                }
-            }
-            totalPages = Math.max(1, (combined.size() + SYNERGIES_PER_PAGE - 1) / SYNERGIES_PER_PAGE);
-            if (page >= totalPages) page = totalPages - 1;
+            drawStatRow(g, r, y, extraLabel, extraVal, cb(settings, new Color(210, 175, 255)));
 
-            if (combined.isEmpty()) {
-                drawEmptyRightBox(g, hc,
-                    "No hay sinergias ni maldiciones activas registradas.",
-                    "Conecta BuildExtras desde GamePanel para listarlas en esta pestaña.");
+            int divY = r.y + 210;
+            g.setColor(new Color(56, 62, 92));
+            g.drawLine(r.x + 14, divY, r.x + r.width - 14, divY);
+
+            g.setFont(FONT_CHIP);
+            g.setColor(cyan);
+            g.drawString("EFECTOS Y ESTADO", r.x + 14, divY + 18);
+
+            List<String[]> chips = new ArrayList<>();
+            if (p.fireBlade) {
+                chips.add(new String[]{"Quemadura " + (int) Math.round(p.burnDamage) + "/t", "FIRE"});
+            }
+            if (p.lightningDash) {
+                chips.add(new String[]{"Dash Rayo " + (int) Math.round(p.lightningDashMult * 100) + "%", "LIGHT"});
+            }
+            if (p.vampirism) {
+                chips.add(new String[]{"Vamp +" + (int) Math.round(p.vampHeal) + "/" + p.vampInterval + " bajas", "VAMP"});
+            }
+            if (extras.hasFloorShield) {
+                chips.add(new String[]{"Escudo piso", "SHIELD"});
+            }
+            if (extras.aegisReady != null) {
+                String aTxt = extras.aegisReady
+                    ? "Égida lista"
+                    : String.format(Locale.US, "Égida %.1fs", Math.max(0.0, extras.aegisCooldownLeft));
+                chips.add(new String[]{aTxt, "SHIELD"});
+            }
+            if (extras.ricochetBounces > 0) {
+                String pct = (extras.ricochetDmgMult > 0)
+                    ? " " + (int) Math.round(extras.ricochetDmgMult * 100) + "%" : "";
+                chips.add(new String[]{"Rebote x" + extras.ricochetBounces + pct, "GOLD"});
+            }
+            if (extras.className != null && extras.ultCostText != null && !extras.ultCostText.isEmpty()) {
+                String uChip = "ULT " + extras.ultCostText
+                    + (extras.ultUses > 0 ? " (" + extras.ultUses + "x)" : "");
+                chips.add(new String[]{uChip, "ULT"});
+            } else if (extras.className != null && extras.ultUses > 0) {
+                chips.add(new String[]{"ULT " + extras.ultUses + "x", "ULT"});
+            } else if (extras.ultStatus != null && !extras.ultStatus.isEmpty() && extras.className == null) {
+                chips.add(new String[]{"ULT " + extras.ultStatus, "ULT"});
+            }
+            if (weapon == WeaponType.RANGED && (extras.weaponDetail == null
+                    || !extras.weaponDetail.toLowerCase(Locale.ROOT).contains("orbe"))) {
+                chips.add(new String[]{"Vel. proy. " + (int) Math.round(p.boltSpeed), "NEUT"});
+            }
+
+            if (chips.isEmpty()) {
+                g.setFont(FONT_CARD_DESC);
+                g.setColor(new Color(145, 152, 178));
+                g.drawString("Sin efectos pasivos especiales.", r.x + 14, divY + 40);
             } else {
-                int start = page * SYNERGIES_PER_PAGE;
-                int cardH = 56;
-                int gapY = 8;
-                for (int i = 0; i < SYNERGIES_PER_PAGE; i++) {
-                    int idx = start + i;
-                    if (idx >= combined.size()) break;
-                    SynergyEntry se = combined.get(idx);
-                    int cy = contentRect.y + 4 + i * (cardH + gapY);
-                    Color sc = tint(se.color, settings);
-
-                    g.setColor(hc ? new Color(18, 16, 28) : new Color(28, 24, 46));
-                    g.fillRoundRect(contentRect.x, cy, contentRect.width, cardH, 10, 10);
-                    g.setColor(se.active ? sc : new Color(75, 80, 110));
-                    g.setStroke(new BasicStroke(se.active ? 2f : 1.2f));
-                    g.drawRoundRect(contentRect.x, cy, contentRect.width, cardH, 10, 10);
-                    g.setStroke(new BasicStroke(1f));
-
-                    g.setFont(new Font("Monospaced", Font.BOLD, 12));
-                    g.setColor(se.active ? sc : Color.LIGHT_GRAY);
-                    String head = (se.tag.isEmpty() ? "" : "[" + se.tag + "] ") + se.name;
-                    g.drawString(truncate(g.getFontMetrics(), head, contentRect.width - 108), contentRect.x + 12, cy + 23);
-
-                    g.setFont(new Font("Monospaced", Font.BOLD, 10));
-                    g.setColor(se.active ? green : Color.GRAY);
-                    String stLabel = se.active ? "ACTIVA" : "PARCIAL";
-                    FontMetrics stfm = g.getFontMetrics();
-                    g.drawString(stLabel, contentRect.x + contentRect.width - stfm.stringWidth(stLabel) - 12, cy + 23);
-
-                    g.setFont(new Font("Monospaced", Font.PLAIN, 11));
-                    g.setColor(new Color(205, 212, 232));
-                    g.drawString(truncate(g.getFontMetrics(), se.summary, contentRect.width - 24), contentRect.x + 12, cy + 43);
-                }
+                drawChipsFlow(g, r.x + 14, divY + 28, r.width - 28, r.y + r.height - 10, chips, settings);
             }
-        }
-
-        // Paginación derecha
-        drawBtn(g, prevPageBtn, "◄", page > 0 ? new Color(38, 34, 62) : new Color(28, 26, 38),
-            page > 0 ? cyan : Color.DARK_GRAY, 12, false);
-        g.setFont(new Font("Monospaced", Font.BOLD, 12));
-        g.setColor(Color.WHITE);
-        String pTxt = (page + 1) + " / " + totalPages;
-        FontMetrics pfm = g.getFontMetrics();
-        g.drawString(pTxt, prevPageBtn.x + prevPageBtn.width + (nextPageBtn.x - (prevPageBtn.x + prevPageBtn.width) - pfm.stringWidth(pTxt)) / 2,
-            prevPageBtn.y + 19);
-        drawBtn(g, nextPageBtn, "►", page + 1 < totalPages ? new Color(38, 34, 62) : new Color(28, 26, 38),
-            page + 1 < totalPages ? cyan : Color.DARK_GRAY, 12, false);
-
-        if (!hoverInfo.isEmpty()) {
-            g.setFont(new Font("Monospaced", Font.PLAIN, 11));
-            g.setColor(new Color(210, 220, 245));
-            int hx = nextPageBtn.x + nextPageBtn.width + 14;
-            int maxW = (rightColRect.x + rightColRect.width) - hx;
-            g.drawString(truncate(g.getFontMetrics(), hoverInfo, maxW), hx, prevPageBtn.y + 19);
+        } finally {
+            g.setClip(oldClip);
         }
     }
 
-    private void drawEmptyRightBox(Graphics2D g, boolean hc, String line1, String line2) {
-        g.setColor(hc ? new Color(18, 16, 28) : new Color(28, 24, 44));
-        g.fillRoundRect(contentRect.x, contentRect.y + 4, contentRect.width, 130, 10, 10);
-        g.setColor(new Color(66, 72, 106));
-        g.drawRoundRect(contentRect.x, contentRect.y + 4, contentRect.width, 130, 10, 10);
-        g.setFont(new Font("Monospaced", Font.BOLD, 13));
-        g.setColor(new Color(180, 190, 220));
-        g.drawString(truncate(g.getFontMetrics(), line1, contentRect.width - 28), contentRect.x + 14, contentRect.y + 58);
-        g.setFont(new Font("Monospaced", Font.PLAIN, 11));
-        g.setColor(new Color(130, 140, 175));
-        g.drawString(truncate(g.getFontMetrics(), line2, contentRect.width - 28), contentRect.x + 14, contentRect.y + 84);
-    }
-
-    private void drawRaritySummary(Graphics2D g, Player p, int x, int baselineY, SettingsManager settings) {
-        Rarity[] vals = Rarity.values();
-        int[] counts = new int[vals.length];
-        for (Relic.Badge rb : p.activeRelics) {
-            if (rb != null && rb.rarity != null) {
-                counts[rb.rarity.ordinal()]++;
-            }
-        }
-        g.setFont(new Font("Monospaced", Font.BOLD, 11));
-        FontMetrics fm = g.getFontMetrics();
-        int cx = x;
-        for (int i = 0; i < vals.length; i++) {
-            Color rc = tint(vals[i].color, settings);
-            g.setColor(rc);
-            g.fillRect(cx, baselineY - 9, 10, 10);
-            String txt = vals[i].tag + ":" + counts[i];
-            g.setColor(counts[i] > 0 ? rc : new Color(115, 120, 145));
-            g.drawString(txt, cx + 14, baselineY);
-            cx += fm.stringWidth(txt) + 30;
-        }
-    }
-
-    private List<RelicStack> buildRelicStacks(Player p) {
-        Map<String, RelicStack> map = new LinkedHashMap<>();
-        for (Relic.Badge rb : p.activeRelics) {
-            if (rb == null || rb.rarity == null) continue;
-            if (rarePlusOnly && rb.rarity.ordinal() < Rarity.RARE.ordinal()) continue;
-            String key = rb.rarity.ordinal() + "|" + rb.name;
-            RelicStack existing = map.get(key);
-            if (existing != null) existing.count++;
-            else map.put(key, new RelicStack(rb.name, rb.rarity, rb.color == null ? rb.rarity.color : rb.color));
-        }
-        return new ArrayList<>(map.values());
-    }
-
-    private void drawStatLine(Graphics2D g, int x, int y, int w, String label, String value, Color valCol) {
-        g.setFont(new Font("Monospaced", Font.PLAIN, 12));
-        g.setColor(new Color(175, 185, 212));
-        g.drawString(label, x, y);
-        g.setFont(new Font("Monospaced", Font.BOLD, 12));
+    private void drawStatRow(Graphics2D g, Rectangle r, int y, String label, String value, Color valCol) {
+        g.setFont(FONT_BODY);
+        int labelW = g.getFontMetrics().stringWidth(label);
+        g.setColor(new Color(186, 194, 218));
+        g.drawString(label, r.x + 14, y);
+        g.setFont(FONT_BODY_BOLD);
         g.setColor(valCol);
         FontMetrics fm = g.getFontMetrics();
-        g.drawString(value, x + w - fm.stringWidth(value), y);
+        int maxValW = Math.max(40, r.width - 28 - labelW - 10);
+        String fitted = fitText(fm, value, maxValW);
+        g.drawString(fitted, r.x + r.width - 14 - fm.stringWidth(fitted), y);
     }
 
-    private void drawStars(Graphics2D g, int startX, int cy, int filled, Color fillCol) {
-        for (int i = 0; i < 5; i++) {
-            int cx = startX + i * 12;
-            g.setColor(i < filled ? fillCol : new Color(55, 58, 82));
-            g.fillOval(cx - 3, cy - 3, 6, 6);
+    private void drawChipsFlow(Graphics2D g, int startX, int startY, int maxW, int maxY,
+                               List<String[]> chips, SettingsManager settings) {
+        g.setFont(FONT_CHIP);
+        FontMetrics fm = g.getFontMetrics();
+        int cx = startX;
+        int cy = startY;
+        int chipH = 21;
+        int gapX = 6;
+        int gapY = 6;
+
+        for (String[] ch : chips) {
+            String txt = ch[0];
+            String kind = ch[1];
+            Color accent;
+            Color bg;
+            if ("FIRE".equals(kind)) {
+                accent = cb(settings, new Color(255, 145, 58));
+                bg = new Color(68, 34, 16);
+            } else if ("LIGHT".equals(kind)) {
+                accent = cb(settings, new Color(70, 232, 255));
+                bg = new Color(18, 52, 68);
+            } else if ("SHIELD".equals(kind)) {
+                accent = cb(settings, new Color(108, 212, 255));
+                bg = new Color(20, 44, 68);
+            } else if ("VAMP".equals(kind)) {
+                accent = cb(settings, new Color(92, 255, 148));
+                bg = new Color(20, 60, 38);
+            } else if ("GOLD".equals(kind)) {
+                accent = cb(settings, new Color(255, 214, 64));
+                bg = new Color(62, 50, 18);
+            } else if ("ULT".equals(kind)) {
+                accent = cb(settings, new Color(202, 130, 255));
+                bg = new Color(46, 26, 68);
+            } else {
+                accent = new Color(152, 165, 206);
+                bg = new Color(34, 36, 56);
+            }
+
+            int cw = Math.min(maxW, fm.stringWidth(txt) + 14);
+            if (cx + cw > startX + maxW) {
+                cx = startX;
+                cy += chipH + gapY;
+            }
+            if (cy + chipH > maxY) break;
+
+            g.setColor(bg);
+            g.fillRoundRect(cx, cy, cw, chipH, 6, 6);
+            Stroke old = g.getStroke();
+            try {
+                g.setColor(accent);
+                g.setStroke(STROKE_1);
+                g.drawRoundRect(cx, cy, cw, chipH, 6, 6);
+            } finally {
+                g.setStroke(old);
+            }
+            g.setColor(Color.WHITE);
+            g.drawString(fitText(fm, txt, cw - 10), cx + 7, cy + 14);
+            cx += cw + gapX;
         }
     }
 
-    private void drawBtn(Graphics2D g, Rectangle r, String label, Color bg, Color border,
-                         int fontSize, boolean active) {
-        boolean hover = r.contains(mouseX, mouseY);
+    private void drawRelicsTab(Graphics2D g, Rectangle box, List<Relic.Badge> relics,
+                               SettingsManager settings, boolean hc) {
+        int totalPages = Math.max(1, (relics.size() + RELICS_PER_PAGE - 1) / RELICS_PER_PAGE);
+        lastTotalPages = totalPages;
+        if (page >= totalPages) page = totalPages - 1;
+        if (page < 0) page = 0;
+
+        if (relics.isEmpty()) {
+            g.setFont(FONT_BODY_BOLD);
+            g.setColor(Color.WHITE);
+            drawCenteredIn(g, "Aún no has recogido reliquias en esta partida.", box.x, box.width, box.y + box.height / 2 - 6);
+            g.setFont(FONT_CARD_DESC);
+            g.setColor(new Color(150, 160, 188));
+            drawCenteredIn(g, "Supera un piso para abrir el Altar y elegir tu primera mejora.",
+                box.x, box.width, box.y + box.height / 2 + 16);
+            return;
+        }
+
+        int pad = 12;
+        int gapX = 12;
+        int gapY = 8;
+        int cardW = (box.width - pad * 2 - gapX) / 2;
+        int cardH = 72;
+
+        int start = page * RELICS_PER_PAGE;
+        int end = Math.min(relics.size(), start + RELICS_PER_PAGE);
+
+        for (int i = start; i < end; i++) {
+            int local = i - start;
+            int col = local % 2;
+            int row = local / 2;
+            int cx = box.x + pad + col * (cardW + gapX);
+            int cy = box.y + pad + row * (cardH + gapY);
+
+            Relic.Badge rb = relics.get(i);
+            Rarity rr = (rb != null && rb.rarity != null) ? rb.rarity : Rarity.COMMON;
+            Color rc = cb(settings, rr.color);
+            Color bg = hc ? new Color(18, 17, 28) : rr.bg;
+
+            g.setColor(bg);
+            g.fillRoundRect(cx, cy, cardW, cardH, 10, 10);
+            Stroke old = g.getStroke();
+            try {
+                g.setColor(rc);
+                g.setStroke(STROKE_1_8);
+                g.drawRoundRect(cx, cy, cardW, cardH, 10, 10);
+            } finally {
+                g.setStroke(old);
+            }
+
+            Shape clip = g.getClip();
+            g.clipRect(cx + 2, cy + 2, cardW - 4, cardH - 4);
+            try {
+                g.setFont(FONT_CHIP);
+                g.setColor(rc);
+                g.drawString(rr.label, cx + 10, cy + 17);
+                drawStars(g, cx + cardW - 68, cy + 13, rr.stars, rc, 12, 4.5, 2.0);
+
+                String name = (rb != null && rb.name != null) ? rb.name : "Reliquia";
+                g.setFont(FONT_CARD_TITLE);
+                g.setColor(Color.WHITE);
+                drawWrappedText(g, name, cx + 10, cy + 38, cardW - 20, 16, 2);
+            } finally {
+                g.setClip(clip);
+            }
+        }
+    }
+
+    private void drawEffectsTab(Graphics2D g, Rectangle box, BuildExtras extras,
+                                SettingsManager settings, boolean hc) {
+        List<Entry> all = new ArrayList<>(extras.curses.size() + extras.synergies.size());
+        all.addAll(extras.curses);
+        all.addAll(extras.synergies);
+
+        int totalPages = Math.max(1, (all.size() + EFFECTS_PER_PAGE - 1) / EFFECTS_PER_PAGE);
+        lastTotalPages = totalPages;
+        if (page >= totalPages) page = totalPages - 1;
+        if (page < 0) page = 0;
+
+        if (all.isEmpty()) {
+            g.setFont(FONT_BODY_BOLD);
+            g.setColor(Color.WHITE);
+            drawCenteredIn(g, "No hay sinergias ni maldiciones activas.",
+                box.x, box.width, box.y + box.height / 2 - 8);
+            g.setFont(FONT_CARD_DESC);
+            g.setColor(new Color(150, 160, 188));
+            drawCenteredIn(g, "Combina reliquias o acepta pactos en salas especiales para activarlas.",
+                box.x, box.width, box.y + box.height / 2 + 16);
+            return;
+        }
+
+        int pad = 12;
+        int gapY = 8;
+        int cardW = box.width - pad * 2;
+        int cardH = 72;
+
+        int start = page * EFFECTS_PER_PAGE;
+        int end = Math.min(all.size(), start + EFFECTS_PER_PAGE);
+
+        for (int i = start; i < end; i++) {
+            int row = i - start;
+            int cx = box.x + pad;
+            int cy = box.y + pad + row * (cardH + gapY);
+            Entry e = all.get(i);
+            Color ac = cb(settings, e.color);
+            Color bg = e.isCurse
+                ? (hc ? new Color(34, 14, 22) : new Color(46, 20, 30))
+                : (hc ? new Color(22, 20, 34) : new Color(32, 28, 48));
+
+            g.setColor(bg);
+            g.fillRoundRect(cx, cy, cardW, cardH, 10, 10);
+            Stroke old = g.getStroke();
+            try {
+                g.setColor(ac);
+                g.setStroke(STROKE_1_8);
+                g.drawRoundRect(cx, cy, cardW, cardH, 10, 10);
+            } finally {
+                g.setStroke(old);
+            }
+
+            Shape clip = g.getClip();
+            g.clipRect(cx + 2, cy + 2, cardW - 4, cardH - 4);
+            try {
+                g.setFont(FONT_CHIP);
+                FontMetrics tfm = g.getFontMetrics();
+                int tw = tfm.stringWidth(e.tag) + 12;
+                g.setColor(new Color(ac.getRed(), ac.getGreen(), ac.getBlue(), 45));
+                g.fillRoundRect(cx + 10, cy + 8, tw, 17, 5, 5);
+                g.setColor(ac);
+                g.drawString(e.tag, cx + 16, cy + 20);
+
+                g.setFont(FONT_CARD_TITLE);
+                g.setColor(Color.WHITE);
+                g.drawString(fitText(g.getFontMetrics(), e.title, cardW - tw - 32), cx + tw + 20, cy + 22);
+
+                g.setFont(FONT_CARD_DESC);
+                g.setColor(new Color(205, 212, 232));
+                String sub = e.subtitle.isEmpty() ? (e.isCurse ? "Efecto negativo activo." : "Sinergia activa.") : e.subtitle;
+                drawWrappedText(g, sub, cx + 12, cy + 44, cardW - 24, 15, 2);
+            } finally {
+                g.setClip(clip);
+            }
+        }
+    }
+
+    private void drawRaritySummary(Graphics2D g, List<Relic.Badge> relics, int startX, int baselineY,
+                                   SettingsManager settings) {
+        Rarity[] all = Rarity.values();
+        int[] counts = new int[all.length];
+        for (Relic.Badge rb : relics) {
+            if (rb != null && rb.rarity != null) counts[rb.rarity.ordinal()]++;
+        }
+        g.setFont(FONT_HDR_SM);
+        int x = startX;
+        for (int i = 0; i < all.length; i++) {
+            Rarity rr = all[i];
+            Color rc = cb(settings, rr.color);
+            g.setColor(rc);
+            g.fillRect(x, baselineY - 9, 9, 9);
+            String shortTag = (rr == Rarity.COMMON ? "C"
+                : rr == Rarity.UNCOMMON ? "P"
+                : rr == Rarity.RARE ? "R"
+                : rr == Rarity.EPIC ? "É" : "L") + ":" + counts[i];
+            g.setColor(rc);
+            g.drawString(shortTag, x + 13, baselineY);
+            x += g.getFontMetrics().stringWidth(shortTag) + 30;
+        }
+    }
+
+    private void drawTabButton(Graphics2D g, Rectangle r, String text, boolean active,
+                               Color gold, Color cyan, SettingsManager settings) {
+        boolean hover = r.contains(hoverPos);
+        Color bg = active ? new Color(40, 38, 66) : (hover ? new Color(34, 32, 54) : new Color(24, 22, 40));
+        Color border = active ? gold : (hover ? cyan : new Color(78, 86, 118));
+        drawButton(g, r, text, bg, border, FONT_HDR, settings);
+    }
+
+    private void drawButton(Graphics2D g, Rectangle r, String text, Color bg, Color border,
+                            Font font, SettingsManager settings) {
+        boolean hover = r.contains(hoverPos);
         g.setColor(hover ? bg.brighter() : bg);
-        g.fillRoundRect(r.x, r.y, r.width, r.height, 8, 8);
-        g.setColor(border);
-        g.setStroke(new BasicStroke((hover || active) ? 2.5f : 1.5f));
-        g.drawRoundRect(r.x, r.y, r.width, r.height, 8, 8);
-        g.setStroke(new BasicStroke(1f));
-        g.setFont(new Font("Monospaced", Font.BOLD, fontSize));
+        g.fillRoundRect(r.x, r.y, r.width, r.height, 9, 9);
+        Stroke old = g.getStroke();
+        try {
+            g.setColor(border);
+            g.setStroke(hover ? STROKE_2_4 : STROKE_1_8);
+            g.drawRoundRect(r.x, r.y, r.width, r.height, 9, 9);
+        } finally {
+            g.setStroke(old);
+        }
+        g.setFont(font);
         g.setColor(Color.WHITE);
         FontMetrics fm = g.getFontMetrics();
-        int tx = r.x + (r.width - fm.stringWidth(label)) / 2;
-        int ty = r.y + (r.height - fm.getHeight()) / 2 + fm.getAscent();
-        g.drawString(label, tx, ty);
+        String txt = fitText(fm, text, r.width - 12);
+        g.drawString(txt, r.x + (r.width - fm.stringWidth(txt)) / 2,
+            r.y + (r.height - fm.getHeight()) / 2 + fm.getAscent());
     }
 
-    private static Color tint(Color c, SettingsManager settings) {
-        return (settings != null) ? settings.applyColorblindFilter(c) : c;
+    private void drawStars(Graphics2D g, int startX, int centerY, int filled, Color fillCol,
+                           int spacing, double outerR, double innerR) {
+        for (int i = 0; i < 5; i++) {
+            Polygon star = makeStar(startX + i * spacing, centerY, outerR, innerR);
+            if (i < filled) {
+                g.setColor(fillCol);
+                g.fillPolygon(star);
+                g.setColor(Color.WHITE);
+                g.drawPolygon(star);
+            } else {
+                g.setColor(new Color(38, 38, 54));
+                g.fillPolygon(star);
+                g.setColor(new Color(82, 86, 114));
+                g.drawPolygon(star);
+            }
+        }
     }
 
-    private static String truncate(FontMetrics fm, String text, int maxW) {
-        if (text == null) return "";
-        if (maxW <= 12 || fm.stringWidth(text) <= maxW) return text;
-        String dots = "…";
+    private Polygon makeStar(double cx, double cy, double outerR, double innerR) {
+        int[] xs = new int[10];
+        int[] ys = new int[10];
+        for (int i = 0; i < 10; i++) {
+            double ang = -Math.PI / 2 + i * Math.PI / 5;
+            double rad = (i % 2 == 0) ? outerR : innerR;
+            xs[i] = (int) Math.round(cx + Math.cos(ang) * rad);
+            ys[i] = (int) Math.round(cy + Math.sin(ang) * rad);
+        }
+        return new Polygon(xs, ys, 10);
+    }
+
+    private void drawCenteredIn(Graphics2D g, String text, int x, int w, int y) {
+        FontMetrics fm = g.getFontMetrics();
+        g.drawString(text, x + (w - fm.stringWidth(text)) / 2, y);
+    }
+
+    private void drawWrappedText(Graphics2D g, String text, int x, int y, int maxWidth, int lineH, int maxLines) {
+        if (text == null || text.isEmpty() || maxWidth <= 0 || maxLines <= 0) return;
+        FontMetrics fm = g.getFontMetrics();
+        String[] words = text.split(" ");
+        StringBuilder line = new StringBuilder();
+        int lineIdx = 0;
+        for (int i = 0; i < words.length; i++) {
+            String w = words[i];
+            String cand = (line.length() == 0) ? w : (line + " " + w);
+            if (fm.stringWidth(cand) > maxWidth && line.length() > 0) {
+                if (lineIdx == maxLines - 1) {
+                    g.drawString(fitText(fm, line + " " + w, maxWidth), x, y + lineIdx * lineH);
+                    return;
+                }
+                g.drawString(line.toString(), x, y + lineIdx * lineH);
+                line = new StringBuilder(w);
+                lineIdx++;
+            } else {
+                line = new StringBuilder(cand);
+            }
+        }
+        if (line.length() > 0 && lineIdx < maxLines) {
+            g.drawString(fitText(fm, line.toString(), maxWidth), x, y + lineIdx * lineH);
+        }
+    }
+
+    private static String fitText(FontMetrics fm, String text, int maxWidth) {
+        if (text == null || text.isEmpty() || maxWidth <= 0) return "";
+        if (fm.stringWidth(text) <= maxWidth) return text;
+        final String ell = "...";
+        int ellW = fm.stringWidth(ell);
+        if (ellW >= maxWidth) return "";
         int end = text.length();
-        while (end > 0 && fm.stringWidth(text.substring(0, end) + dots) > maxW) {
+        while (end > 0 && fm.stringWidth(text.substring(0, end)) + ellW > maxWidth) {
             end--;
         }
-        return (end == 0) ? "" : text.substring(0, end) + dots;
+        return text.substring(0, end) + ell;
+    }
+
+    private static Color cb(SettingsManager s, Color c) {
+        if (c == null) return Color.WHITE;
+        return (s != null) ? s.applyColorblindFilter(c) : c;
     }
 }
