@@ -1,5 +1,7 @@
 <?xml version="1.0" ?>
-<jpackage-state version="25.0.3" platform="windows">
+<jpackage-state version="24.0.2" platform="windows">
   <app-version>1.0</app-version>
   <main-launcher>CryptClimber</main-launcher>
-  <main-class>cryptclimber.Main</main-class></jpackage-state>
+  <main-class>cryptclimber.Main</main-class>
+  <signed>false</signed>
+  <app-store>false</app-store></jpackage-state>

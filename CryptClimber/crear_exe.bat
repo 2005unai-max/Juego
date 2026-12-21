@@ -3,12 +3,34 @@ setlocal EnableExtensions EnableDelayedExpansion
 chcp 65001 >nul
 cd /d "%~dp0"
 
-if exist "C:\Users\minic\.jdks\temurin-25.0.3\bin\javac.exe" set "PATH=C:\Users\minic\.jdks\temurin-25.0.3\bin;!PATH!"
-
 echo ==========================================
 echo   Generador automatico de CryptClimber.exe
 echo ==========================================
 echo.
+
+set "JDK_BIN="
+if defined JAVA_HOME (
+    set "JH=!JAVA_HOME:"=!"
+    if "!JH:~-1!"=="\" set "JH=!JH:~0,-1!"
+    if exist "!JH!\bin\javac.exe" if exist "!JH!\bin\jar.exe" if exist "!JH!\bin\jpackage.exe" set "JDK_BIN=!JH!\bin"
+)
+if not defined JDK_BIN if exist "%USERPROFILE%\.jdks\temurin-25.0.3\bin\javac.exe" if exist "%USERPROFILE%\.jdks\temurin-25.0.3\bin\jar.exe" if exist "%USERPROFILE%\.jdks\temurin-25.0.3\bin\jpackage.exe" set "JDK_BIN=%USERPROFILE%\.jdks\temurin-25.0.3\bin"
+if not defined JDK_BIN if exist "C:\Program Files\Java\jdk-24\bin\javac.exe" if exist "C:\Program Files\Java\jdk-24\bin\jar.exe" if exist "C:\Program Files\Java\jdk-24\bin\jpackage.exe" set "JDK_BIN=C:\Program Files\Java\jdk-24\bin"
+if not defined JDK_BIN for /d %%d in ("C:\Program Files\Java\jdk-*") do (
+    if not defined JDK_BIN if exist "%%~fd\bin\javac.exe" if exist "%%~fd\bin\jar.exe" if exist "%%~fd\bin\jpackage.exe" set "JDK_BIN=%%~fd\bin"
+)
+if not defined JDK_BIN for /d %%d in ("C:\Program Files\Eclipse Adoptium\jdk-*") do (
+    if not defined JDK_BIN if exist "%%~fd\bin\javac.exe" if exist "%%~fd\bin\jar.exe" if exist "%%~fd\bin\jpackage.exe" set "JDK_BIN=%%~fd\bin"
+)
+if not defined JDK_BIN for /d %%d in ("%USERPROFILE%\.jdks\*") do (
+    if not defined JDK_BIN if exist "%%~fd\bin\javac.exe" if exist "%%~fd\bin\jar.exe" if exist "%%~fd\bin\jpackage.exe" set "JDK_BIN=%%~fd\bin"
+)
+
+if defined JDK_BIN (
+    set "PATH=!JDK_BIN!;!PATH!"
+    echo Usando JDK: !JDK_BIN!
+    echo.
+)
 
 where javac >nul 2>&1 || (
     echo [ERROR] No se encontro javac. Instala un JDK 17 o superior y anadelo al PATH.

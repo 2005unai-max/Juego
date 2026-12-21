@@ -1,5 +1,6 @@
 package cryptclimber.systems;
 
+import cryptclimber.config.SettingsManager.UltimateChargeMode;
 import cryptclimber.model.Effects.FloatingText;
 import cryptclimber.model.Enemy;
 import cryptclimber.model.Player;
@@ -13,6 +14,7 @@ import java.awt.Font;
 import java.awt.FontMetrics;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
+import java.awt.Stroke;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.Iterator;
@@ -23,9 +25,13 @@ import java.util.Set;
 public class UltimateAbilitySystem {
 
     public static final double MAX_CHARGE = 100.0;
-    private static final double PASSIVE_CHARGE_PER_SEC = 1.8;
     private static final double MAX_CHARGE_RATE_MULT = 2.25;
     private static final double MAX_POWER_MULT = 2.00;
+
+    // Ajustes de ritmo para los modos excluyentes (pon 8.0 / 25.0 / 1.0 si no quieres compensación)
+    private static final double KILLS_ONLY_NORMAL_CHARGE = 12.5;
+    private static final double KILLS_ONLY_BOSS_CHARGE = 40.0;
+    private static final double DAMAGE_ONLY_CHARGE_MULT = 1.45;
 
     private static class ShockwaveFx {
         final double cx, cy, startR, maxR, maxLife;
@@ -70,19 +76,30 @@ public class UltimateAbilitySystem {
     private double timeSlowTimer = 0.0;
     private double timeSlowFactor = 1.0;
     private int timesUsed = 0;
+    private boolean castingUltimate = false;
+    private UltimateChargeMode chargeMode = UltimateChargeMode.HYBRID;
 
     private final List<ShockwaveFx> shockwaves = new ArrayList<>();
     private final List<BeamFx> beams = new ArrayList<>();
 
     public void resetForRun() {
-        charge = 10.0;
+        charge = 0.0;
         chargeRateMult = 1.0;
         powerMult = 1.0;
         timeSlowTimer = 0.0;
         timeSlowFactor = 1.0;
         timesUsed = 0;
+        castingUltimate = false;
         shockwaves.clear();
         beams.clear();
+    }
+
+    public void setChargeMode(UltimateChargeMode mode) {
+        this.chargeMode = (mode != null) ? mode : UltimateChargeMode.HYBRID;
+    }
+
+    public UltimateChargeMode getChargeMode() {
+        return chargeMode;
     }
 
     public void setChargeRateMult(double mult) {
@@ -94,30 +111,64 @@ public class UltimateAbilitySystem {
     }
 
     public void addCharge(double rawAmount) {
-        if (rawAmount <= 0 || charge >= MAX_CHARGE) return;
+        if (castingUltimate || rawAmount <= 0 || charge >= MAX_CHARGE) return;
         charge = Math.min(MAX_CHARGE, charge + rawAmount * chargeRateMult);
     }
 
+    /**
+     * Recarga basada en el daño real infligido respecto a la vida máxima del enemigo.
+     * Se ignora en el modo KILLS_ONLY.
+     */
+    public void onEnemyDamaged(double damageDealt, double enemyMaxHp, boolean isCrit, boolean isBoss) {
+        if (damageDealt <= 0 || chargeMode == UltimateChargeMode.KILLS_ONLY) return;
+        double safeMax = Math.max(1.0, enemyMaxHp);
+        double frac = Math.min(1.0, damageDealt / safeMax);
+        double gain = isBoss
+            ? Math.max(0.6, Math.min(6.0, frac * 45.0))
+            : Math.max(0.8, Math.min(5.0, frac * 6.5));
+        if (isCrit) {
+            gain *= 1.25;
+        }
+        if (chargeMode == UltimateChargeMode.DAMAGE_ONLY) {
+            gain *= DAMAGE_ONLY_CHARGE_MULT;
+        }
+        addCharge(gain);
+    }
+
+    /**
+     * Respaldo de compatibilidad si alguna llamada aún no pasa el daño exacto.
+     * Se ignora en el modo KILLS_ONLY.
+     */
     public void onEnemyHit(boolean isCrit) {
-        addCharge(isCrit ? 3.0 : 1.8);
+        if (chargeMode == UltimateChargeMode.KILLS_ONLY) return;
+        double gain = isCrit ? 3.2 : 1.8;
+        if (chargeMode == UltimateChargeMode.DAMAGE_ONLY) {
+            gain *= DAMAGE_ONLY_CHARGE_MULT;
+        }
+        addCharge(gain);
     }
 
+    /**
+     * Recarga por eliminación. Se ignora en el modo DAMAGE_ONLY.
+     */
     public void onEnemyKilled(boolean isBoss) {
-        addCharge(isBoss ? 22.0 : 5.0);
+        if (chargeMode == UltimateChargeMode.DAMAGE_ONLY) return;
+        if (chargeMode == UltimateChargeMode.KILLS_ONLY) {
+            addCharge(isBoss ? KILLS_ONLY_BOSS_CHARGE : KILLS_ONLY_NORMAL_CHARGE);
+        } else {
+            addCharge(isBoss ? 25.0 : 8.0);
+        }
     }
 
+    // Conservados por compatibilidad: HYBRID, KILLS_ONLY y DAMAGE_ONLY no recargan con monedas ni bloqueos.
     public void onCoinCollected() {
-        addCharge(0.6);
     }
 
     public void onOrbBlocked() {
-        addCharge(2.5);
     }
 
     public void update(double dt) {
         if (dt <= 0) return;
-
-        addCharge(PASSIVE_CHARGE_PER_SEC * dt);
 
         if (timeSlowTimer > 0) {
             timeSlowTimer = Math.max(0.0, timeSlowTimer - dt);
@@ -159,19 +210,24 @@ public class UltimateAbilitySystem {
 
         List<Enemy> snapshot = (enemies != null) ? new ArrayList<>(enemies) : new ArrayList<>();
 
-        switch (safeKind) {
-            case SWORD:
-                castSwordStorm(cx, cy, player, snapshot, enemyOrbs, onHit, texts);
-                break;
-            case CROSSBOW:
-                castBoltRain(cx, cy, aimAngle, player, playerProjectiles, texts);
-                break;
-            case SPEAR:
-                castDawnSpears(cx, cy, aimAngle, player, snapshot, enemyOrbs, onHit, texts);
-                break;
-            case ORBS:
-                castOrbitalNova(cx, cy, player, snapshot, enemyOrbs, onHit, texts);
-                break;
+        castingUltimate = true;
+        try {
+            switch (safeKind) {
+                case SWORD:
+                    castSwordStorm(cx, cy, player, snapshot, enemyOrbs, onHit, texts);
+                    break;
+                case CROSSBOW:
+                    castBoltRain(cx, cy, aimAngle, player, playerProjectiles, texts);
+                    break;
+                case SPEAR:
+                    castDawnSpears(cx, cy, aimAngle, player, snapshot, enemyOrbs, onHit, texts);
+                    break;
+                case ORBS:
+                    castOrbitalNova(cx, cy, player, snapshot, enemyOrbs, onHit, texts);
+                    break;
+            }
+        } finally {
+            castingUltimate = false;
         }
         return true;
     }
@@ -332,21 +388,25 @@ public class UltimateAbilitySystem {
     }
 
     public void drawEffects(Graphics2D g, double animTime) {
-        // Ondas expansivas
-        for (ShockwaveFx s : shockwaves) {
-            float prog = (float) Math.max(0.0, s.life / s.maxLife);
-            double ease = 1.0 - Math.pow(prog, 2);
-            double rad = s.startR + (s.maxR - s.startR) * ease;
-            int alpha = Math.max(0, Math.min(255, (int) (220 * prog)));
+        Stroke oldStroke = g.getStroke();
+        try {
+            // Ondas expansivas
+            for (ShockwaveFx s : shockwaves) {
+                float prog = (float) Math.max(0.0, s.life / s.maxLife);
+                double ease = 1.0 - Math.pow(prog, 2);
+                double rad = s.startR + (s.maxR - s.startR) * ease;
+                int alpha = Math.max(0, Math.min(255, (int) (220 * prog)));
 
-            if (s.fillPulse) {
-                g.setColor(new Color(s.color.getRed(), s.color.getGreen(), s.color.getBlue(), alpha / 5));
-                g.fillOval((int) (s.cx - rad), (int) (s.cy - rad), (int) (rad * 2), (int) (rad * 2));
+                if (s.fillPulse) {
+                    g.setColor(new Color(s.color.getRed(), s.color.getGreen(), s.color.getBlue(), alpha / 5));
+                    g.fillOval((int) (s.cx - rad), (int) (s.cy - rad), (int) (rad * 2), (int) (rad * 2));
+                }
+                g.setColor(new Color(s.color.getRed(), s.color.getGreen(), s.color.getBlue(), alpha));
+                g.setStroke(new BasicStroke(Math.max(2f, 8f * prog)));
+                g.drawOval((int) (s.cx - rad), (int) (s.cy - rad), (int) (rad * 2), (int) (rad * 2));
             }
-            g.setColor(new Color(s.color.getRed(), s.color.getGreen(), s.color.getBlue(), alpha));
-            g.setStroke(new BasicStroke(Math.max(2f, 8f * prog)));
-            g.drawOval((int) (s.cx - rad), (int) (s.cy - rad), (int) (rad * 2), (int) (rad * 2));
-            g.setStroke(new BasicStroke(1f));
+        } finally {
+            g.setStroke(oldStroke);
         }
 
         // Haces espectrales de la Lanza del Alba
@@ -354,22 +414,25 @@ public class UltimateAbilitySystem {
             float prog = (float) Math.max(0.0, b.life / b.maxLife);
             int alpha = Math.max(0, Math.min(255, (int) (240 * prog)));
             Graphics2D bg = (Graphics2D) g.create();
-            bg.translate(b.x1, b.y1);
-            bg.rotate(b.angle);
+            try {
+                bg.translate(b.x1, b.y1);
+                bg.rotate(b.angle);
 
-            int halfW = (int) Math.max(3, b.width * prog * 0.6);
-            Polygon shaft = new Polygon(
-                new int[]{0, (int) b.length, (int) b.length + 28, (int) b.length, 0},
-                new int[]{-halfW, -halfW, 0, halfW, halfW},
-                5
-            );
-            bg.setColor(new Color(b.color.getRed(), b.color.getGreen(), b.color.getBlue(), alpha / 2));
-            bg.fillPolygon(shaft);
+                int halfW = (int) Math.max(3, b.width * prog * 0.6);
+                Polygon shaft = new Polygon(
+                    new int[]{0, (int) b.length, (int) b.length + 28, (int) b.length, 0},
+                    new int[]{-halfW, -halfW, 0, halfW, halfW},
+                    5
+                );
+                bg.setColor(new Color(b.color.getRed(), b.color.getGreen(), b.color.getBlue(), alpha / 2));
+                bg.fillPolygon(shaft);
 
-            bg.setColor(new Color(255, 255, 255, alpha));
-            bg.setStroke(new BasicStroke(Math.max(1.5f, 4f * prog)));
-            bg.drawLine(8, 0, (int) b.length + 14, 0);
-            bg.dispose();
+                bg.setColor(new Color(255, 255, 255, alpha));
+                bg.setStroke(new BasicStroke(Math.max(1.5f, 4f * prog)));
+                bg.drawLine(8, 0, (int) b.length + 14, 0);
+            } finally {
+                bg.dispose();
+            }
         }
 
         // Velo tenue azulado mientras dura la ralentización temporal

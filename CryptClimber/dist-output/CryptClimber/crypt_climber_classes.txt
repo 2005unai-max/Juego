@@ -1,4 +1,0 @@
-#Crypt Climber Hero Classes
-#Mon Dec 21 00:26:02 CET 2026
-selected=KNIGHT
-unlocked=KNIGHT,ROGUE,PYROMANCER,ARCANIST

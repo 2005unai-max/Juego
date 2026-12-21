@@ -78,6 +78,10 @@ public class Player {
     }
 
     public void resetForRun(SaveData save) {
+        resetForRun(save, save.getActiveWeaponKey());
+    }
+
+    public void resetForRun(SaveData save, String weaponKey) {
         maxHp = 100 + save.lvlHp * 20;
         hp = maxHp;
         hpRegen = 0.5 + save.lvlRegen * 0.25;
@@ -88,12 +92,10 @@ public class Player {
         weaponDamageBonus = 0.0;
         recalculateWeaponDamage();
         attackInterval = save.getBaseAttackInterval(save.selectedWeapon);
-        swordRange = 64 + save.lvlRange * 10;
         boltSpeed = 560;
-        boltPierce = Math.min(6, save.lvlRange / 2);
         extraProjectiles = 0;
-        critChance = Math.min(0.85, 0.15 + save.lvlCrit * 0.05);
         critMult = 1.80;
+        applyWeaponCombatUpgrades(save, weaponKey);
         playerSpeed = 290 + save.lvlSpeed * 25;
 
         runGold = 0;
@@ -121,6 +123,14 @@ public class Player {
         attackCooldown = 0;
         attackTimer = 0;
         activeRelics.clear();
+    }
+
+    public void applyWeaponCombatUpgrades(SaveData save, String weaponKey) {
+        int rangeLvl = save.getWeaponRangeLevel(weaponKey);
+        int critLvl = save.getWeaponCritLevel(weaponKey);
+        swordRange = 64 + rangeLvl * 10;
+        boltPierce = Math.min(6, rangeLvl / 2);
+        critChance = Math.min(0.85, 0.15 + critLvl * 0.05);
     }
 
     public double getWeaponLevelScale() {

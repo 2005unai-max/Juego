@@ -12,6 +12,7 @@ import java.awt.BasicStroke;
 import java.awt.Color;
 import java.awt.Graphics2D;
 import java.awt.Polygon;
+import java.awt.Stroke;
 import java.io.File;
 import java.io.FileInputStream;
 import java.io.FileOutputStream;
@@ -144,29 +145,33 @@ public class WeaponSystem {
         }
 
         File f = new File(WEAPON_FILE);
-        if (!f.exists()) return;
+        if (f.exists()) {
+            Properties p = new Properties();
+            try (FileInputStream in = new FileInputStream(f)) {
+                p.load(in);
+                unlocked.clear();
+                unlocked.add(WeaponKind.SWORD);
+                unlocked.add(WeaponKind.CROSSBOW);
 
-        Properties p = new Properties();
-        try (FileInputStream in = new FileInputStream(f)) {
-            p.load(in);
-            unlocked.clear();
-            unlocked.add(WeaponKind.SWORD);
-            unlocked.add(WeaponKind.CROSSBOW);
-
-            String rawUnlocked = p.getProperty("unlocked", "");
-            if (!rawUnlocked.trim().isEmpty()) {
-                for (String token : rawUnlocked.split(",")) {
-                    WeaponKind k = parseKind(token.trim());
-                    if (k != null) unlocked.add(k);
+                String rawUnlocked = p.getProperty("unlocked", "");
+                if (!rawUnlocked.trim().isEmpty()) {
+                    for (String token : rawUnlocked.split(",")) {
+                        WeaponKind k = parseKind(token.trim());
+                        if (k != null) unlocked.add(k);
+                    }
                 }
-            }
 
-            WeaponKind savedSel = parseKind(p.getProperty("selected", ""));
-            if (savedSel != null && unlocked.contains(savedSel)) {
-                selected = savedSel;
-                if (save != null) save.selectedWeapon = selected.legacyType;
+                WeaponKind savedSel = parseKind(p.getProperty("selected", ""));
+                if (savedSel != null && unlocked.contains(savedSel)) {
+                    selected = savedSel;
+                    if (save != null) save.selectedWeapon = selected.legacyType;
+                }
+            } catch (IOException ignored) {
             }
-        } catch (IOException ignored) {
+        }
+
+        if (save != null) {
+            save.setActiveWeaponKey(selected.name());
         }
     }
 
@@ -221,7 +226,15 @@ public class WeaponSystem {
         if (kind == null || !unlocked.contains(kind)) return false;
         boolean changed = (selected != kind);
         selected = kind;
-        if (save != null) save.setWeapon(kind.legacyType);
+        if (save != null) {
+            boolean keyChanged = !kind.name().equalsIgnoreCase(save.getActiveWeaponKey());
+            save.setActiveWeaponKey(kind.name());
+            boolean typeChanged = save.setWeapon(kind.legacyType);
+            // setWeapon() solo guarda si cambia WeaponType; persiste también si solo cambia activeWeaponKey (p.ej. SWORD <-> SPEAR).
+            if (keyChanged && !typeChanged) {
+                save.save();
+            }
+        }
         save();
         return changed;
     }
@@ -252,6 +265,16 @@ public class WeaponSystem {
      */
     public void applyBaseStats(Player player, SaveData save) {
         if (player == null || save == null) return;
+        String prevKey = save.getActiveWeaponKey();
+        String newKey = selected.name();
+        if (!newKey.equalsIgnoreCase(prevKey)) {
+            int prevCritLvl = save.getWeaponCritLevel(prevKey);
+            int newCritLvl = save.getWeaponCritLevel(newKey);
+            save.setActiveWeaponKey(newKey);
+            player.critChance = Math.max(0.0, Math.min(0.85,
+                player.critChance + (newCritLvl - prevCritLvl) * 0.05));
+        }
+
         player.setBaseWeaponDamage(getBaseDamage(selected, save));
         player.attackInterval = selected.baseInterval;
         if (selected == WeaponKind.SPEAR) {
@@ -260,7 +283,9 @@ public class WeaponSystem {
     }
 
     public double getBaseDamage(WeaponKind kind, SaveData save) {
-        return kind.baseDamage + save.lvlDmg * kind.dmgPerUpgrade;
+        WeaponKind wk = (kind != null) ? kind : selected;
+        int lvlDmg = (save != null) ? save.getWeaponDmgLevel(wk.name()) : 0;
+        return wk.baseDamage + lvlDmg * wk.dmgPerUpgrade;
     }
 
     public String getWeaponFullName(Player player) {
@@ -377,6 +402,7 @@ public class WeaponSystem {
             : (player.weaponLevel >= 2 ? player.getWeaponRarity().color : selected.accent);
 
         double hitCd = Math.max(0.28, player.attackInterval * 0.85);
+        List<Enemy> enemySnapshot = (enemies != null && onHit != null) ? new ArrayList<>(enemies) : null;
 
         for (int i = 0; i < orbCount; i++) {
             double ang = orbitAngle + (i * (Math.PI * 2.0) / orbCount);
@@ -384,8 +410,8 @@ public class WeaponSystem {
             double oy = cy + Math.sin(ang) * orbitR;
 
             // Dañar enemigos tocados por el orbe
-            if (enemies != null && onHit != null) {
-                for (Enemy en : enemies) {
+            if (enemySnapshot != null) {
+                for (Enemy en : enemySnapshot) {
                     if (orbHitCooldowns.containsKey(en)) continue;
                     double closestX = Math.max(en.x, Math.min(ox, en.x + en.w));
                     double closestY = Math.max(en.y, Math.min(oy, en.y + en.h));
@@ -429,7 +455,7 @@ public class WeaponSystem {
         }
 
         // Lanza Astral: estocada direccional perforante
-        if (target == null || enemies == null) return true;
+        if (player == null || target == null || enemies == null) return true;
 
         double cx = player.px + player.pw / 2.0;
         double cy = player.py + player.ph / 2.0;
@@ -446,6 +472,7 @@ public class WeaponSystem {
 
         int thrustCount = 1 + Math.min(2, player.extraProjectiles);
         Set<Enemy> alreadyHit = new HashSet<>();
+        List<Enemy> enemySnapshot = new ArrayList<>(enemies);
 
         for (int i = 0; i < thrustCount; i++) {
             double spread = (i == 0) ? 0.0 : ((i == 1) ? 0.16 : -0.16);
@@ -458,7 +485,7 @@ public class WeaponSystem {
             double ex = cx + Math.cos(ang) * len;
             double ey = cy + Math.sin(ang) * len;
 
-            for (Enemy en : enemies) {
+            for (Enemy en : enemySnapshot) {
                 if (alreadyHit.contains(en)) continue;
                 double ecx = en.x + en.w / 2.0;
                 double ecy = en.y + en.h / 2.0;
@@ -519,44 +546,46 @@ public class WeaponSystem {
             float prog = (float) Math.max(0.0, t.life / t.maxLife);
             int alpha = Math.max(0, Math.min(255, (int) (235 * prog)));
             Graphics2D tg = (Graphics2D) g.create();
-            tg.translate(t.x1, t.y1);
-            tg.rotate(t.angle);
+            try {
+                tg.translate(t.x1, t.y1);
+                tg.rotate(t.angle);
 
-            double drawLen = t.length * (0.85 + 0.15 * (1.0 - prog));
-            Color c = t.color;
+                double drawLen = t.length * (0.85 + 0.15 * (1.0 - prog));
+                Color c = t.color;
 
-            // Halo exterior
-            tg.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha / 3));
-            tg.setStroke(new BasicStroke((float) (t.halfWidth * 1.45 * prog), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            tg.drawLine(10, 0, (int) drawLen - 10, 0);
+                // Halo exterior
+                tg.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha / 3));
+                tg.setStroke(new BasicStroke((float) (t.halfWidth * 1.45 * prog), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                tg.drawLine(10, 0, (int) drawLen - 10, 0);
 
-            // Asta principal
-            tg.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
-            tg.setStroke(new BasicStroke((float) Math.max(3.0, t.halfWidth * 0.55 * prog), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            tg.drawLine(8, 0, (int) drawLen - 14, 0);
+                // Asta principal
+                tg.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
+                tg.setStroke(new BasicStroke((float) Math.max(3.0, t.halfWidth * 0.55 * prog), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                tg.drawLine(8, 0, (int) drawLen - 14, 0);
 
-            // Punta afilada
-            int tipX = (int) drawLen + 8;
-            int tipBaseX = (int) drawLen - 26;
-            int halfTip = (int) Math.max(5, t.halfWidth * 0.9 * prog);
-            Polygon tip = new Polygon(
-                new int[]{tipX, tipBaseX, tipBaseX + 6, tipBaseX},
-                new int[]{0, -halfTip, 0, halfTip},
-                4
-            );
-            tg.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
-            tg.fillPolygon(tip);
+                // Punta afilada
+                int tipX = (int) drawLen + 8;
+                int tipBaseX = (int) drawLen - 26;
+                int halfTip = (int) Math.max(5, t.halfWidth * 0.9 * prog);
+                Polygon tip = new Polygon(
+                    new int[]{tipX, tipBaseX, tipBaseX + 6, tipBaseX},
+                    new int[]{0, -halfTip, 0, halfTip},
+                    4
+                );
+                tg.setColor(new Color(c.getRed(), c.getGreen(), c.getBlue(), alpha));
+                tg.fillPolygon(tip);
 
-            // Núcleo blanco
-            tg.setColor(new Color(255, 255, 255, alpha));
-            tg.setStroke(new BasicStroke(2.5f));
-            tg.drawLine(14, 0, (int) drawLen, 0);
+                // Núcleo blanco
+                tg.setColor(new Color(255, 255, 255, alpha));
+                tg.setStroke(new BasicStroke(2.5f));
+                tg.drawLine(14, 0, (int) drawLen, 0);
 
-            // Anillo de choque en la base
-            tg.setColor(new Color(255, 255, 255, alpha / 2));
-            tg.drawOval(18, -halfTip, 10, halfTip * 2);
-
-            tg.dispose();
+                // Anillo de choque en la base
+                tg.setColor(new Color(255, 255, 255, alpha / 2));
+                tg.drawOval(18, -halfTip, 10, halfTip * 2);
+            } finally {
+                tg.dispose();
+            }
         }
 
         // Render de los Orbes Orbitales
@@ -571,11 +600,15 @@ public class WeaponSystem {
                 : (player.weaponLevel >= 2 ? player.getWeaponRarity().color : selected.accent);
 
             // Órbita punteada tenue
-            g.setColor(new Color(baseCol.getRed(), baseCol.getGreen(), baseCol.getBlue(), 45));
-            g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL,
-                1f, new float[]{6f, 6f}, (float) (animTime * 22)));
-            g.drawOval((int) (cx - orbitR), (int) (cy - orbitR), (int) (orbitR * 2), (int) (orbitR * 2));
-            g.setStroke(new BasicStroke(1f));
+            Stroke oldStroke = g.getStroke();
+            try {
+                g.setColor(new Color(baseCol.getRed(), baseCol.getGreen(), baseCol.getBlue(), 45));
+                g.setStroke(new BasicStroke(1.2f, BasicStroke.CAP_BUTT, BasicStroke.JOIN_BEVEL,
+                    1f, new float[]{6f, 6f}, (float) (animTime * 22)));
+                g.drawOval((int) (cx - orbitR), (int) (cy - orbitR), (int) (orbitR * 2), (int) (orbitR * 2));
+            } finally {
+                g.setStroke(oldStroke);
+            }
 
             for (int i = 0; i < count; i++) {
                 double ang = orbitAngle + (i * Math.PI * 2.0 / count);
@@ -608,14 +641,20 @@ public class WeaponSystem {
         }
 
         // Anillos de bloqueo de proyectiles
-        for (OrbBurst b : blockBursts) {
-            float prog = (float) Math.max(0.0, b.life / b.maxLife);
-            int rad = (int) (8 + (1.0 - prog) * 18);
-            int alpha = (int) (220 * prog);
-            g.setColor(new Color(b.color.getRed(), b.color.getGreen(), b.color.getBlue(), alpha));
-            g.setStroke(new BasicStroke(2.2f));
-            g.drawOval((int) (b.x - rad), (int) (b.y - rad), rad * 2, rad * 2);
-            g.setStroke(new BasicStroke(1f));
+        if (!blockBursts.isEmpty()) {
+            Stroke oldStroke = g.getStroke();
+            try {
+                g.setStroke(new BasicStroke(2.2f));
+                for (OrbBurst b : blockBursts) {
+                    float prog = (float) Math.max(0.0, b.life / b.maxLife);
+                    int rad = (int) (8 + (1.0 - prog) * 18);
+                    int alpha = (int) (220 * prog);
+                    g.setColor(new Color(b.color.getRed(), b.color.getGreen(), b.color.getBlue(), alpha));
+                    g.drawOval((int) (b.x - rad), (int) (b.y - rad), rad * 2, rad * 2);
+                }
+            } finally {
+                g.setStroke(oldStroke);
+            }
         }
     }
 
@@ -625,34 +664,37 @@ public class WeaponSystem {
     public static void drawWeaponIcon(Graphics2D g, WeaponKind kind, int x, int y, int size) {
         int cx = x + size / 2;
         int cy = y + size / 2;
-        if (kind == WeaponKind.SPEAR) {
-            g.setColor(kind.accent);
-            g.setStroke(new BasicStroke(Math.max(2f, size * 0.12f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
-            g.drawLine(x + 4, y + size - 4, x + size - 7, y + 7);
-            Polygon tip = new Polygon(
-                new int[]{x + size - 2, x + size - 13, x + size - 8, x + size - 6},
-                new int[]{y + 2, y + 6, y + 8, y + 13},
-                4
-            );
-            g.fillPolygon(tip);
-            g.setColor(Color.WHITE);
-            g.drawLine(x + size - 9, y + 9, x + size - 3, y + 3);
-            g.setStroke(new BasicStroke(1f));
-        } else if (kind == WeaponKind.ORBS) {
-            g.setColor(new Color(kind.accent.getRed(), kind.accent.getGreen(), kind.accent.getBlue(), 110));
-            g.setStroke(new BasicStroke(1.5f));
-            int r = (int) (size * 0.34);
-            g.drawOval(cx - r, cy - r, r * 2, r * 2);
-            for (int i = 0; i < 3; i++) {
-                double a = -Math.PI / 2 + i * (Math.PI * 2 / 3);
-                int ox = (int) (cx + Math.cos(a) * r);
-                int oy = (int) (cy + Math.sin(a) * r);
+        Stroke oldStroke = g.getStroke();
+        try {
+            if (kind == WeaponKind.SPEAR) {
                 g.setColor(kind.accent);
-                g.fillOval(ox - 4, oy - 4, 8, 8);
+                g.setStroke(new BasicStroke(Math.max(2f, size * 0.12f), BasicStroke.CAP_ROUND, BasicStroke.JOIN_ROUND));
+                g.drawLine(x + 4, y + size - 4, x + size - 7, y + 7);
+                Polygon tip = new Polygon(
+                    new int[]{x + size - 2, x + size - 13, x + size - 8, x + size - 6},
+                    new int[]{y + 2, y + 6, y + 8, y + 13},
+                    4
+                );
+                g.fillPolygon(tip);
                 g.setColor(Color.WHITE);
-                g.fillOval(ox - 2, oy - 2, 4, 4);
+                g.drawLine(x + size - 9, y + 9, x + size - 3, y + 3);
+            } else if (kind == WeaponKind.ORBS) {
+                g.setColor(new Color(kind.accent.getRed(), kind.accent.getGreen(), kind.accent.getBlue(), 110));
+                g.setStroke(new BasicStroke(1.5f));
+                int r = (int) (size * 0.34);
+                g.drawOval(cx - r, cy - r, r * 2, r * 2);
+                for (int i = 0; i < 3; i++) {
+                    double a = -Math.PI / 2 + i * (Math.PI * 2 / 3);
+                    int ox = (int) (cx + Math.cos(a) * r);
+                    int oy = (int) (cy + Math.sin(a) * r);
+                    g.setColor(kind.accent);
+                    g.fillOval(ox - 4, oy - 4, 8, 8);
+                    g.setColor(Color.WHITE);
+                    g.fillOval(ox - 2, oy - 2, 4, 4);
+                }
             }
-            g.setStroke(new BasicStroke(1f));
+        } finally {
+            g.setStroke(oldStroke);
         }
     }
 
@@ -662,7 +704,7 @@ public class WeaponSystem {
     }
 
     public double getOrbitRadius(Player player, SaveData save) {
-        int lvlRange = (save != null) ? save.lvlRange : 0;
+        int lvlRange = (save != null) ? save.getWeaponRangeLevel(WeaponKind.ORBS.name()) : 0;
         int wLvl = (player != null) ? player.weaponLevel : 1;
         return Math.min(140.0, 72.0 + lvlRange * 6.0 + (wLvl - 1) * 5.0);
     }
@@ -673,7 +715,7 @@ public class WeaponSystem {
     }
 
     public double getSpearLength(Player player, SaveData save) {
-        int lvlRange = (save != null) ? save.lvlRange : 0;
+        int lvlRange = (save != null) ? save.getWeaponRangeLevel(WeaponKind.SPEAR.name()) : 0;
         int wLvl = (player != null) ? player.weaponLevel : 1;
         return Math.min(300.0, 155.0 + lvlRange * 13.0 + (wLvl - 1) * 11.0);
     }

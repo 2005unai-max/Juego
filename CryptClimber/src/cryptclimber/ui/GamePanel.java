@@ -183,11 +183,13 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         appearance = new HeroAppearanceSystem(save, assets);
         appearanceEditor = new AppearanceEditorOverlay(appearance, save);
         weaponSystem.load(save);
+        save.setActiveWeaponKey(weaponSystem.getSelected().name());
         heroClass.load();
         checkAndFormatUnlocks();
 
         gameModes.load();
         settings.load();
+        ultimate.setChargeMode(settings.getUltimateChargeMode());
         keybinds.load();
         runHistory.load();
         settingsOverlay.setOnSettingsChanged(this::applySettings);
@@ -226,6 +228,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     private void applySettings() {
         timer.setDelay(settings.getFrameDelayMs());
+        ultimate.setChargeMode(settings.getUltimateChargeMode());
     }
 
     private Point toGamePoint(Point p) {
@@ -337,6 +340,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     private void selectWeaponKind(WeaponSystem.WeaponKind kind) {
         if (kind == null) return;
         if (weaponSystem.selectWeapon(kind, save)) {
+            save.setActiveWeaponKey(kind.name());
             playSfx("select");
             setMenuFeedback("Arma equipada: " + kind.displayName, kind.accent, 1.4);
         }
@@ -344,6 +348,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     private void cycleWeapon(int dir) {
         WeaponSystem.WeaponKind wk = weaponSystem.cycleWeapon(dir, save);
+        save.setActiveWeaponKey(wk.name());
         playSfx("select");
         setMenuFeedback("Arma equipada: " + wk.displayName, wk.accent, 1.4);
     }
@@ -356,6 +361,7 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
             selectWeaponKind(kind);
         } else if (weaponSystem.unlockWithGold(kind, save)) {
             weaponSystem.selectWeapon(kind, save);
+            save.setActiveWeaponKey(kind.name());
             playSfx("upgrade");
             setMenuFeedback("¡Desbloqueada y equipada: " + kind.displayName + "!", kind.accent, 2.2);
         } else {
@@ -401,7 +407,9 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
     }
 
     private void buyUpgrade(int idx) {
-        SaveData.UpgradeResult res = save.buyUpgrade(idx);
+        WeaponSystem.WeaponKind wk = weaponSystem.getSelected();
+        save.setActiveWeaponKey(wk.name());
+        SaveData.UpgradeResult res = save.buyUpgrade(idx, wk.name(), wk.displayName);
         upgFeedback = res.message;
         upgFeedbackColor = res.color;
         upgFeedbackTimer = res.success ? 1.8 : 1.6;
@@ -410,13 +418,16 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
 
     private void startNewRun() {
         keys.clear();
-        player.resetForRun(save);
+        WeaponSystem.WeaponKind wk = weaponSystem.getSelected();
+        save.setActiveWeaponKey(wk.name());
+        player.resetForRun(save, wk.name());
 
         // Orden requerido: resetForRun -> weaponSystem.applyBaseStats -> heroClass.applyToPlayer
         weaponSystem.resetForRun();
         weaponSystem.applyBaseStats(player, save);
         heroClass.applyToPlayer(player);
         ultimate.resetForRun();
+        ultimate.setChargeMode(settings.getUltimateChargeMode());
         synergies.resetForRun();
         synergies.syncUltimateModifiers(ultimate);
         biomeBoss.clear();
@@ -1753,7 +1764,8 @@ public class GamePanel extends JPanel implements ActionListener, KeyListener, Mo
         double baseAngle = Math.atan2(ty - cy, tx - cx);
         int count = 1 + player.extraProjectiles;
         double spread = (count > 3) ? 0.13 : 0.16;
-        int radius = 7 + Math.min(5, save.lvlRange / 3 + (player.weaponLevel - 1) / 3);
+        int rangeLvl = save.getWeaponRangeLevel(weaponSystem.getSelected().name());
+        int radius = 7 + Math.min(5, rangeLvl / 3 + (player.weaponLevel - 1) / 3);
         Color pCol = (player.weaponLevel >= 2) ? player.getWeaponRarity().color : new Color(65, 240, 255);
 
         for (int i = 0; i < count; i++) {

@@ -23,6 +23,18 @@ public class SettingsManager {
         }
     }
 
+    public enum UltimateChargeMode {
+        HYBRID("Híbrida"),
+        KILLS_ONLY("Solo bajas"),
+        DAMAGE_ONLY("Solo daño");
+
+        public final String label;
+
+        UltimateChargeMode(String label) {
+            this.label = label;
+        }
+    }
+
     public enum SettingId {
         SFX_VOLUME("Volumen SFX"),
         SCREEN_SHAKE("Temblor de cámara"),
@@ -36,7 +48,8 @@ public class SettingsManager {
         SHOW_FPS("Mostrar FPS"),
         SHOW_COMBO_BADGE("Insignia de combo"),
         AUTO_PAUSE_FOCUS("Auto-pausa sin foco"),
-        TARGET_FPS("Objetivo de FPS");
+        TARGET_FPS("Objetivo de FPS"),
+        ULTIMATE_CHARGE_MODE("Recarga Ultimate");
 
         public final String label;
 
@@ -58,11 +71,12 @@ public class SettingsManager {
     private boolean highContrastCards = false;
     private ColorblindMode colorblindMode = ColorblindMode.NONE;
 
-    // Calidad de vida y rendimiento
+    // Calidad de vida, rendimiento y jugabilidad
     private boolean showFpsCounter = false;
     private boolean showComboBadge = true;
     private boolean autoPauseOnFocusLoss = true;
     private int targetFps = 60;
+    private UltimateChargeMode ultimateChargeMode = UltimateChargeMode.HYBRID;
 
     public void load() {
         File file = new File(SETTINGS_FILE);
@@ -86,6 +100,11 @@ public class SettingsManager {
             autoPauseOnFocusLoss = parseBool(props.getProperty("autoPauseOnFocusLoss"), true);
             int fps = parseInt(props.getProperty("targetFps"), 60);
             targetFps = (fps >= 100) ? 120 : 60;
+            ultimateChargeMode = parseEnum(
+                UltimateChargeMode.class,
+                props.getProperty("ultimateChargeMode"),
+                UltimateChargeMode.HYBRID
+            );
         } catch (IOException ignored) {
             // Si el archivo falla al leer, se mantienen los valores por defecto.
         }
@@ -106,6 +125,7 @@ public class SettingsManager {
         props.setProperty("showComboBadge", Boolean.toString(showComboBadge));
         props.setProperty("autoPauseOnFocusLoss", Boolean.toString(autoPauseOnFocusLoss));
         props.setProperty("targetFps", Integer.toString(targetFps));
+        props.setProperty("ultimateChargeMode", ultimateChargeMode.name());
 
         try (OutputStream out = new FileOutputStream(SETTINGS_FILE);
              Writer writer = new OutputStreamWriter(out, StandardCharsets.UTF_8)) {
@@ -128,6 +148,7 @@ public class SettingsManager {
         showComboBadge = true;
         autoPauseOnFocusLoss = true;
         targetFps = 60;
+        ultimateChargeMode = UltimateChargeMode.HYBRID;
         save();
     }
 
@@ -176,26 +197,33 @@ public class SettingsManager {
             case TARGET_FPS:
                 targetFps = (targetFps == 60) ? 120 : 60;
                 break;
+            case ULTIMATE_CHARGE_MODE: {
+                UltimateChargeMode[] vals = UltimateChargeMode.values();
+                int next = (ultimateChargeMode.ordinal() + step + vals.length) % vals.length;
+                ultimateChargeMode = vals[next];
+                break;
+            }
         }
         save();
     }
 
     public String getDisplayValue(SettingId id) {
         switch (id) {
-            case SFX_VOLUME:          return Math.round(sfxVolume * 100) + "%";
-            case SCREEN_SHAKE:        return onOff(screenShakeEnabled);
-            case SHAKE_INTENSITY:     return Math.round(shakeIntensity * 100) + "%";
-            case HIT_STOP:            return onOff(hitStopEnabled);
-            case PARTICLES:           return onOff(particlesEnabled);
-            case FLOATING_TEXT:       return onOff(floatingTextEnabled);
-            case COMPACT_NUMBERS:     return onOff(compactDamageNumbers);
-            case HIGH_CONTRAST_CARDS: return onOff(highContrastCards);
-            case COLORBLIND_MODE:     return colorblindMode.label;
-            case SHOW_FPS:            return onOff(showFpsCounter);
-            case SHOW_COMBO_BADGE:    return onOff(showComboBadge);
-            case AUTO_PAUSE_FOCUS:    return onOff(autoPauseOnFocusLoss);
-            case TARGET_FPS:          return targetFps + " FPS";
-            default:                  return "";
+            case SFX_VOLUME:           return Math.round(sfxVolume * 100) + "%";
+            case SCREEN_SHAKE:         return onOff(screenShakeEnabled);
+            case SHAKE_INTENSITY:      return Math.round(shakeIntensity * 100) + "%";
+            case HIT_STOP:             return onOff(hitStopEnabled);
+            case PARTICLES:            return onOff(particlesEnabled);
+            case FLOATING_TEXT:        return onOff(floatingTextEnabled);
+            case COMPACT_NUMBERS:      return onOff(compactDamageNumbers);
+            case HIGH_CONTRAST_CARDS:  return onOff(highContrastCards);
+            case COLORBLIND_MODE:      return colorblindMode.label;
+            case SHOW_FPS:             return onOff(showFpsCounter);
+            case SHOW_COMBO_BADGE:     return onOff(showComboBadge);
+            case AUTO_PAUSE_FOCUS:     return onOff(autoPauseOnFocusLoss);
+            case TARGET_FPS:           return targetFps + " FPS";
+            case ULTIMATE_CHARGE_MODE: return ultimateChargeMode.label;
+            default:                   return "";
         }
     }
 
@@ -272,6 +300,7 @@ public class SettingsManager {
     public boolean isShowComboBadge() { return showComboBadge; }
     public boolean isAutoPauseOnFocusLoss() { return autoPauseOnFocusLoss; }
     public int getTargetFps() { return targetFps; }
+    public UltimateChargeMode getUltimateChargeMode() { return ultimateChargeMode; }
 
     private static String onOff(boolean v) {
         return v ? "ON" : "OFF";
